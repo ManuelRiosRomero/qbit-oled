@@ -14,6 +14,9 @@
   #speed { font-size: 52px; font-weight: 200; color: #8c8c8c; letter-spacing: -1px; line-height: 1; }
   #speed small { font-size: 20px; color: #5a5a5a; margin-left: 6px; }
   #sub { font-size: 13px; margin: 8px 0 26px; color: #4f4f4f; }
+  #graph { display: block; width: 100%; height: 40px; margin: 0 0 22px; }
+  #gline { fill: none; stroke: #2f8f8a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+  #gfill { fill: #2f8f8a; opacity: .08; stroke: none; }
   .row { margin-bottom: 18px; }
   .name { font-size: 14px; color: #7c7c7c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .track { height: 3px; background: #121212; border-radius: 2px; margin: 7px 0 5px; overflow: hidden; }
@@ -29,6 +32,7 @@
 <div id="box">
   <div id="speed">–</div>
   <div id="sub"></div>
+  <svg id="graph" viewBox="0 0 300 40" preserveAspectRatio="none"><path id="gfill"/><path id="gline"/></svg>
   <div id="list"></div>
   <div id="err"></div>
 </div>
@@ -58,6 +62,16 @@ function fmtEta(s) {
   return h ? `${h}h ${m}m left` : m ? `${m}m left` : `${s}s left`;
 }
 
+const history = []; // total download speed (bytes/s), one sample per 2 s render, newest last
+function pushSample(b) { history.push(b); if (history.length > 300) history.shift(); }
+function drawGraph() {
+  const max = Math.max(1, ...history), x0 = 300 - history.length; // newest sample at the right edge
+  const pts = history.map((v, i) => `${x0 + i} ${(39 - v / max * 38).toFixed(1)}`);
+  const d = pts.length ? 'M' + pts.join('L') : '';
+  $('gline').setAttribute('d', pts.length === 1 ? d + 'h1' : d); // 1 sample = short dash, not an invisible point
+  $('gfill').setAttribute('d', pts.length ? `${d}L299 40L${x0} 40Z` : '');
+}
+
 function selfCheck() {
   console.assert(fmtSize(0) === '—', 'fmtSize(0)');
   console.assert(fmtSize(812 * 2 ** 20) === '812 MB', 'fmtSize MB');
@@ -67,6 +81,15 @@ function selfCheck() {
   console.assert(leftOf({ size: 100, amount_left: 500 }) === 100, 'leftOf > size');
   console.assert(fmtEta(8640000) === '—', 'fmtEta unknown');
   console.assert(fmtEta(600) === '10m left', 'fmtEta 10m');
+  const saved = history.slice(); // test samples must not show in the demo graph
+  history.length = 0;
+  for (let i = 0; i < 400; i++) pushSample(i);
+  console.assert(history.length === 300 && history[0] === 100, 'history capped at 300');
+  for (const h of [[0], [5], [0, 0, 0]]) {
+    history.length = 0; history.push(...h); drawGraph();
+    console.assert(!/NaN/.test($('gline').getAttribute('d') + $('gfill').getAttribute('d')), 'graph NaN ' + h);
+  }
+  history.length = 0; history.push(...saved); drawGraph();
 }
 if (demo !== null) selfCheck();
 
@@ -83,6 +106,7 @@ function render(torrents) {
     ? `${active.length} in progress · ${fmtSize(left)} to go · ${eta}`
     : 'All done';
   box.classList.toggle('idle', !active.length);
+  pushSample(total); drawGraph();
   $('err').textContent = '';
 
   const seen = new Set();
