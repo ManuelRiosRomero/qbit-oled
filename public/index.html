@@ -45,11 +45,26 @@ function fmtSpeed(b) {
   if (b < 1024 * 1024) return [(b / 1024).toFixed(0), 'KB/s'];
   return [(b / 1024 / 1024).toFixed(1), 'MB/s'];
 }
+function fmtSize(b) {
+  if (!b) return '—';
+  if (b >= 2 ** 30) return (b / 2 ** 30).toFixed(1) + ' GB';
+  if (b >= 2 ** 20) return Math.round(b / 2 ** 20) + ' MB';
+  return Math.round(b / 1024) + ' KB';
+}
 function fmtEta(s) {
   if (s >= 8640000 || s < 0) return '—'; // qBittorrent uses 8640000 for "unknown / infinite"
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
   return h ? `${h}h ${m}m left` : m ? `${m}m left` : `${s}s left`;
 }
+
+function selfCheck() {
+  console.assert(fmtSize(0) === '—', 'fmtSize(0)');
+  console.assert(fmtSize(812 * 2 ** 20) === '812 MB', 'fmtSize MB');
+  console.assert(fmtSize(2.5 * 2 ** 30) === '2.5 GB', 'fmtSize GB');
+  console.assert(fmtEta(8640000) === '—', 'fmtEta unknown');
+  console.assert(fmtEta(600) === '10m left', 'fmtEta 10m');
+}
+if (demo !== null) selfCheck();
 
 function render(torrents) {
   const active = torrents.filter(t => t.progress < 1)
@@ -57,7 +72,10 @@ function render(torrents) {
   const total = active.reduce((s, t) => s + t.dlspeed, 0);
   const [n, unit] = fmtSpeed(total);
   $('speed').innerHTML = `${n}<small>${unit}</small>`;
-  $('sub').textContent = active.length ? `${active.length} in progress` : 'All done';
+  const left = active.reduce((s, t) => s + t.amount_left, 0);
+  $('sub').textContent = active.length
+    ? `${active.length} in progress · ${fmtSize(left)} to go · ${total > 0 ? '~' + fmtEta(Math.round(left / total)) : '—'}`
+    : 'All done';
   box.classList.toggle('idle', !active.length);
   $('err').textContent = '';
 
@@ -73,7 +91,12 @@ function render(torrents) {
     r.querySelector('.name').textContent = t.name; // textContent: torrent names are untrusted
     r.querySelector('.bar').style.width = (t.progress * 100).toFixed(1) + '%';
     const tag = TAGS[t.state];
-    const meta = `${(t.progress * 100).toFixed(1)}%  ·  ${fmtSpeed(t.dlspeed).join(' ')}  ·  ${fmtEta(t.eta)}`;
+    let sizes = '—'; // size 0 = magnet still fetching metadata
+    if (t.size) {
+      const d = fmtSize(t.size - t.amount_left), z = fmtSize(t.size);
+      sizes = `${d.endsWith(z.slice(-2)) ? d.slice(0, -3) : d} / ${z}`; // drop the unit when both match
+    }
+    const meta = `${(t.progress * 100).toFixed(1)}% · ${sizes} · ${fmtSpeed(t.dlspeed).join(' ')} · ${fmtEta(t.eta)} · ${t.num_seeds + t.num_leechs} peers`;
     r.querySelector('.meta').innerHTML = meta.replace(/ /g, '&nbsp;') + (tag ? `<span class="tag">${tag}</span>` : '');
     list.appendChild(r); // appendChild also moves existing rows into sorted order
   }
@@ -87,19 +110,20 @@ function showError(msg) {
 }
 
 const fake = [
-  { hash: 'a', name: 'ubuntu-24.04.2-desktop-amd64.iso', progress: .42, dlspeed: 6.3e6, eta: 640, state: 'downloading' },
-  { hash: 'b', name: 'Big.Buck.Bunny.4K.mkv', progress: .87, dlspeed: 1.2e6, eta: 95, state: 'downloading' },
-  { hash: 'c', name: 'debian-12-netinst.iso', progress: .13, dlspeed: 0, eta: 8640000, state: 'stalledDL' },
-  { hash: 'd', name: 'archlinux-2026.12.01-x86_64.iso', progress: .55, dlspeed: 0, eta: 8640000, state: 'stoppedDL' },
-  { hash: 'e', name: 'fedora-workstation-41.iso', progress: 0, dlspeed: 0, eta: 8640000, state: 'queuedDL' },
-  { hash: 'f', name: 'already-finished.zip', progress: 1, dlspeed: 0, eta: 8640000, state: 'stalledUP' },
+  { hash: 'a', name: 'ubuntu-24.04.2-desktop-amd64.iso', progress: .42, dlspeed: 6.3e6, eta: 640, state: 'downloading', size: 6 * 2 ** 30, num_seeds: 8, num_leechs: 26 },
+  { hash: 'b', name: 'Big.Buck.Bunny.4K.mkv', progress: .87, dlspeed: 1.2e6, eta: 95, state: 'downloading', size: 4.2 * 2 ** 30, num_seeds: 3, num_leechs: 9 },
+  { hash: 'c', name: 'debian-12-netinst.iso', progress: .13, dlspeed: 0, eta: 8640000, state: 'stalledDL', size: 650 * 2 ** 20, num_seeds: 0, num_leechs: 0 },
+  { hash: 'd', name: 'archlinux-2026.12.01-x86_64.iso', progress: .55, dlspeed: 0, eta: 8640000, state: 'stoppedDL', size: 1.1 * 2 ** 30, num_seeds: 0, num_leechs: 0 },
+  { hash: 'e', name: 'fedora-workstation-41.iso', progress: 0, dlspeed: 0, eta: 8640000, state: 'metaDL', size: 0, num_seeds: 1, num_leechs: 0 },
+  { hash: 'f', name: 'already-finished.zip', progress: 1, dlspeed: 0, eta: 8640000, state: 'stalledUP', size: 300 * 2 ** 20, num_seeds: 0, num_leechs: 0 },
 ];
+for (const t of fake) t.amount_left = t.size * (1 - t.progress);
 
 async function tick() {
   if (demo !== null) {
     if (demo === '403') return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
     if (demo === 'down') return showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
-    for (const t of fake) if (t.dlspeed) { t.progress = Math.min(1, t.progress + .003); t.dlspeed *= .9 + Math.random() * .2; }
+    for (const t of fake) if (t.dlspeed) { t.progress = Math.min(1, t.progress + .003); t.dlspeed *= .9 + Math.random() * .2; t.amount_left = t.size * (1 - t.progress); }
     return render(demo === 'idle' ? [] : fake);
   }
   try {
