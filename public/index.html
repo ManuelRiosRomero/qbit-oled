@@ -24,7 +24,12 @@
          transition: width 1.8s linear; }
   .meta { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; }
   .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: #6a5530; margin-left: 8px; }
-  .idle { opacity: .25; }
+  #clock { display: none; }
+  #ctime { font-size: 88px; font-weight: 200; color: #5a5a5a; line-height: 1; letter-spacing: -2px; }
+  #cdate { font-size: 14px; color: #3a3a3a; margin-top: 10px; }
+  #cnote { font-size: 12px; color: #3a3a3a; margin-top: 4px; }
+  #box.idle #speed, #box.idle #sub, #box.idle #graph, #box.idle #list { display: none; }
+  #box.idle #clock { display: block; }
   #err { font-size: 14px; color: #7a4a4a; }
 </style>
 </head>
@@ -34,6 +39,7 @@
   <div id="sub"></div>
   <svg id="graph" viewBox="0 0 300 40" preserveAspectRatio="none"><path id="gfill"/><path id="gline"/></svg>
   <div id="list"></div>
+  <div id="clock"><div id="ctime"></div><div id="cdate"></div><div id="cnote">All downloads done</div></div>
   <div id="err"></div>
 </div>
 <script>
@@ -93,6 +99,18 @@ function selfCheck() {
 }
 if (demo !== null) selfCheck();
 
+function tickClock() {
+  const d = new Date();
+  $('ctime').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  $('cdate').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+}
+function setIdle(on) { // clock block is a different size than the list, so re-drift on change only
+  if (box.classList.contains('idle') === on) return;
+  box.classList.toggle('idle', on);
+  if (on) tickClock();
+  drift();
+}
+
 function render(torrents) {
   const active = torrents.filter(t => t.progress < 1)
     .sort((a, b) => (b.dlspeed > 0) - (a.dlspeed > 0) || b.progress - a.progress);
@@ -104,8 +122,8 @@ function render(torrents) {
   const eta = etaTxt === '—' ? etaTxt : '~' + etaTxt;
   $('sub').textContent = active.length
     ? `${active.length} in progress · ${fmtSize(left)} to go · ${eta}`
-    : 'All done';
-  box.classList.toggle('idle', !active.length);
+    : '';
+  setIdle(!active.length);
   pushSample(total); drawGraph();
   $('err').textContent = '';
 
@@ -135,6 +153,7 @@ function render(torrents) {
 }
 
 function showError(msg) {
+  setIdle(false); // an error is not "all done"
   $('speed').textContent = '–'; $('sub').textContent = '';
   for (const r of rows.values()) r.remove(); rows.clear();
   $('err').textContent = msg;
@@ -176,6 +195,7 @@ function drift() {
 
 box.style.transition = 'none'; tick().then(() => { drift(); box.offsetWidth; box.style.transition = ''; });
 setInterval(tick, 2000);
+setInterval(tickClock, 1000);
 setInterval(drift, 60000);
 addEventListener('resize', drift); // keeps the block on-screen when the window is resized
 </script>
