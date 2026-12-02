@@ -35,7 +35,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const box = $('box'), list = $('list'), rows = new Map();
-const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down
+const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down, ?demo=stalled
 
 const TAGS = { stoppedDL: 'stopped', queuedDL: 'queued', stalledDL: 'stalled', metaDL: 'checking',
   forcedMetaDL: 'checking', checkingDL: 'checking', checkingResumeData: 'checking',
@@ -46,11 +46,12 @@ function fmtSpeed(b) {
   return [(b / 1024 / 1024).toFixed(1), 'MB/s'];
 }
 function fmtSize(b) {
-  if (!b) return '—';
+  if (!(b > 0)) return '—'; // 0, negative, NaN = unknown
   if (b >= 2 ** 30) return (b / 2 ** 30).toFixed(1) + ' GB';
   if (b >= 2 ** 20) return Math.round(b / 2 ** 20) + ' MB';
   return Math.round(b / 1024) + ' KB';
 }
+function leftOf(t) { return Math.max(0, Math.min(t.amount_left, t.size > 0 ? t.size : Infinity)) || 0; } // clamp odd values
 function fmtEta(s) {
   if (s >= 8640000 || s < 0) return '—'; // qBittorrent uses 8640000 for "unknown / infinite"
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
@@ -61,6 +62,9 @@ function selfCheck() {
   console.assert(fmtSize(0) === '—', 'fmtSize(0)');
   console.assert(fmtSize(812 * 2 ** 20) === '812 MB', 'fmtSize MB');
   console.assert(fmtSize(2.5 * 2 ** 30) === '2.5 GB', 'fmtSize GB');
+  console.assert(fmtSize(-1) === '—', 'fmtSize negative');
+  console.assert(leftOf({ size: 100, amount_left: -5 }) === 0, 'leftOf negative');
+  console.assert(leftOf({ size: 100, amount_left: 500 }) === 100, 'leftOf > size');
   console.assert(fmtEta(8640000) === '—', 'fmtEta unknown');
   console.assert(fmtEta(600) === '10m left', 'fmtEta 10m');
 }
@@ -72,9 +76,11 @@ function render(torrents) {
   const total = active.reduce((s, t) => s + t.dlspeed, 0);
   const [n, unit] = fmtSpeed(total);
   $('speed').innerHTML = `${n}<small>${unit}</small>`;
-  const left = active.reduce((s, t) => s + t.amount_left, 0);
+  const left = active.reduce((s, t) => s + leftOf(t), 0);
+  const etaTxt = total > 0 ? fmtEta(Math.round(left / total)) : '—';
+  const eta = etaTxt === '—' ? etaTxt : '~' + etaTxt;
   $('sub').textContent = active.length
-    ? `${active.length} in progress · ${fmtSize(left)} to go · ${total > 0 ? '~' + fmtEta(Math.round(left / total)) : '—'}`
+    ? `${active.length} in progress · ${fmtSize(left)} to go · ${eta}`
     : 'All done';
   box.classList.toggle('idle', !active.length);
   $('err').textContent = '';
@@ -92,8 +98,9 @@ function render(torrents) {
     r.querySelector('.bar').style.width = (t.progress * 100).toFixed(1) + '%';
     const tag = TAGS[t.state];
     let sizes = '—'; // size 0 = magnet still fetching metadata
-    if (t.size) {
-      const d = fmtSize(t.size - t.amount_left), z = fmtSize(t.size);
+    if (t.size > 0) {
+      const done = t.size - leftOf(t);
+      const d = done > 0 ? fmtSize(done) : '0 MB', z = fmtSize(t.size);
       sizes = `${d.endsWith(z.slice(-2)) ? d.slice(0, -3) : d} / ${z}`; // drop the unit when both match
     }
     const meta = `${(t.progress * 100).toFixed(1)}% · ${sizes} · ${fmtSpeed(t.dlspeed).join(' ')} · ${fmtEta(t.eta)} · ${t.num_seeds + t.num_leechs} peers`;
@@ -114,7 +121,8 @@ const fake = [
   { hash: 'b', name: 'Big.Buck.Bunny.4K.mkv', progress: .87, dlspeed: 1.2e6, eta: 95, state: 'downloading', size: 4.2 * 2 ** 30, num_seeds: 3, num_leechs: 9 },
   { hash: 'c', name: 'debian-12-netinst.iso', progress: .13, dlspeed: 0, eta: 8640000, state: 'stalledDL', size: 650 * 2 ** 20, num_seeds: 0, num_leechs: 0 },
   { hash: 'd', name: 'archlinux-2026.12.01-x86_64.iso', progress: .55, dlspeed: 0, eta: 8640000, state: 'stoppedDL', size: 1.1 * 2 ** 30, num_seeds: 0, num_leechs: 0 },
-  { hash: 'e', name: 'fedora-workstation-41.iso', progress: 0, dlspeed: 0, eta: 8640000, state: 'metaDL', size: 0, num_seeds: 1, num_leechs: 0 },
+  { hash: 'e', name: 'fedora-workstation-41.iso', progress: 0, dlspeed: 0, eta: 8640000, state: 'queuedDL', size: 2.2 * 2 ** 30, num_seeds: 0, num_leechs: 0 },
+  { hash: 'g', name: 'magnet-fetching-metadata', progress: 0, dlspeed: 0, eta: 8640000, state: 'metaDL', size: 0, num_seeds: 1, num_leechs: 0 },
   { hash: 'f', name: 'already-finished.zip', progress: 1, dlspeed: 0, eta: 8640000, state: 'stalledUP', size: 300 * 2 ** 20, num_seeds: 0, num_leechs: 0 },
 ];
 for (const t of fake) t.amount_left = t.size * (1 - t.progress);
@@ -124,7 +132,7 @@ async function tick() {
     if (demo === '403') return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
     if (demo === 'down') return showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
     for (const t of fake) if (t.dlspeed) { t.progress = Math.min(1, t.progress + .003); t.dlspeed *= .9 + Math.random() * .2; t.amount_left = t.size * (1 - t.progress); }
-    return render(demo === 'idle' ? [] : fake);
+    return render(demo === 'idle' ? [] : demo === 'stalled' ? fake.map(t => ({ ...t, dlspeed: 0 })) : fake);
   }
   try {
     const res = await fetch('api/v2/torrents/info', { cache: 'no-store' });
