@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000">
+<title>Downloads</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #6b6b6b; }
+  /* the whole block drifts around the screen so no pixel stays lit in one spot */
+  #box { position: absolute; top: 0; left: 0; width: min(560px, 88vw);
+         transition: transform 40s ease-in-out, opacity 3s; }
+  #speed { font-size: 52px; font-weight: 200; color: #8c8c8c; letter-spacing: -1px; line-height: 1; }
+  #speed small { font-size: 20px; color: #5a5a5a; margin-left: 6px; }
+  #sub { font-size: 13px; margin: 8px 0 26px; color: #4f4f4f; }
+  .row { margin-bottom: 18px; }
+  .name { font-size: 14px; color: #7c7c7c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track { height: 3px; background: #121212; border-radius: 2px; margin: 7px 0 5px; overflow: hidden; }
+  .bar { height: 100%; border-radius: 2px; background: linear-gradient(90deg, #1f6f78, #3fa9a2);
+         transition: width 1.8s linear; }
+  .meta { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; }
+  .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: #6a5530; margin-left: 8px; }
+  .idle { opacity: .25; }
+  #err { font-size: 14px; color: #7a4a4a; }
+</style>
+</head>
+<body>
+<div id="box">
+  <div id="speed">–</div>
+  <div id="sub"></div>
+  <div id="list"></div>
+  <div id="err"></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const box = $('box'), list = $('list'), rows = new Map();
+const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down
+
+const TAGS = { stoppedDL: 'stopped', queuedDL: 'queued', stalledDL: 'stalled', metaDL: 'checking',
+  forcedMetaDL: 'checking', checkingDL: 'checking', checkingResumeData: 'checking',
+  error: 'error', missingFiles: 'error', moving: 'moving', allocating: 'allocating' };
+
+function fmtSpeed(b) {
+  if (b < 1024 * 1024) return [(b / 1024).toFixed(0), 'KB/s'];
+  return [(b / 1024 / 1024).toFixed(1), 'MB/s'];
+}
+function fmtEta(s) {
+  if (s >= 8640000 || s < 0) return '—'; // qBittorrent uses 8640000 for "unknown / infinite"
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h}h ${m}m left` : m ? `${m}m left` : `${s}s left`;
+}
+
+function render(torrents) {
+  const active = torrents.filter(t => t.progress < 1)
+    .sort((a, b) => (b.dlspeed > 0) - (a.dlspeed > 0) || b.progress - a.progress);
+  const total = active.reduce((s, t) => s + t.dlspeed, 0);
+  const [n, unit] = fmtSpeed(total);
+  $('speed').innerHTML = `${n}<small>${unit}</small>`;
+  $('sub').textContent = active.length ? `${active.length} in progress` : 'All done';
+  box.classList.toggle('idle', !active.length);
+  $('err').textContent = '';
+
+  const seen = new Set();
+  for (const t of active) {
+    seen.add(t.hash);
+    let r = rows.get(t.hash);
+    if (!r) {
+      r = document.createElement('div'); r.className = 'row';
+      r.innerHTML = '<div class="name"></div><div class="track"><div class="bar"></div></div><div class="meta"></div>';
+      rows.set(t.hash, r);
+    }
+    r.querySelector('.name').textContent = t.name; // textContent: torrent names are untrusted
+    r.querySelector('.bar').style.width = (t.progress * 100).toFixed(1) + '%';
+    const tag = TAGS[t.state];
+    const meta = `${(t.progress * 100).toFixed(1)}%  ·  ${fmtSpeed(t.dlspeed).join(' ')}  ·  ${fmtEta(t.eta)}`;
+    r.querySelector('.meta').innerHTML = meta.replace(/ /g, '&nbsp;') + (tag ? `<span class="tag">${tag}</span>` : '');
+    list.appendChild(r); // appendChild also moves existing rows into sorted order
+  }
+  for (const [h, r] of rows) if (!seen.has(h)) { r.remove(); rows.delete(h); }
+}
+
+function showError(msg) {
+  $('speed').textContent = '–'; $('sub').textContent = '';
+  for (const r of rows.values()) r.remove(); rows.clear();
+  $('err').textContent = msg;
+}
+
+const fake = [
+  { hash: 'a', name: 'ubuntu-24.04.2-desktop-amd64.iso', progress: .42, dlspeed: 6.3e6, eta: 640, state: 'downloading' },
+  { hash: 'b', name: 'Big.Buck.Bunny.4K.mkv', progress: .87, dlspeed: 1.2e6, eta: 95, state: 'downloading' },
+  { hash: 'c', name: 'debian-12-netinst.iso', progress: .13, dlspeed: 0, eta: 8640000, state: 'stalledDL' },
+  { hash: 'd', name: 'archlinux-2026.12.01-x86_64.iso', progress: .55, dlspeed: 0, eta: 8640000, state: 'stoppedDL' },
+  { hash: 'e', name: 'fedora-workstation-41.iso', progress: 0, dlspeed: 0, eta: 8640000, state: 'queuedDL' },
+  { hash: 'f', name: 'already-finished.zip', progress: 1, dlspeed: 0, eta: 8640000, state: 'stalledUP' },
+];
+
+async function tick() {
+  if (demo !== null) {
+    if (demo === '403') return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
+    if (demo === 'down') return showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
+    for (const t of fake) if (t.dlspeed) { t.progress = Math.min(1, t.progress + .003); t.dlspeed *= .9 + Math.random() * .2; }
+    return render(demo === 'idle' ? [] : fake);
+  }
+  try {
+    const res = await fetch('api/v2/torrents/info', { cache: 'no-store' });
+    if (res.status === 403) return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
+    if (!res.ok) return showError(`qBittorrent answered ${res.status}.`);
+    render(await res.json());
+  } catch {
+    showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
+  }
+}
+
+function drift() {
+  const x = Math.random() * Math.max(0, innerWidth - box.offsetWidth);
+  const y = Math.random() * Math.max(0, innerHeight - box.offsetHeight);
+  box.style.transform = `translate(${x}px, ${y}px)`;
+}
+
+box.style.transition = 'none'; tick().then(() => { drift(); box.offsetWidth; box.style.transition = ''; });
+setInterval(tick, 2000);
+setInterval(drift, 60000);
+addEventListener('resize', drift); // keeps the block on-screen when the window is resized
+</script>
+</body>
+</html>
