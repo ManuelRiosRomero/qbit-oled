@@ -80,6 +80,13 @@ function drawGraph() {
   $('gline').setAttribute('d', pts.length === 1 ? d + 'h1' : d); // 1 sample = short dash, not an invisible point
   $('gfill').setAttribute('d', pts.length ? `${d}L299 40L${x0} 40Z` : '');
 }
+if (demo === null) { // keep the graph across F5 / closing the window (browser localStorage)
+  try {
+    const s = JSON.parse(localStorage.getItem('speedHistory')), gap = Math.round((Date.now() - s.t) / 2000);
+    if (gap < 300) history.push(...s.h.slice(-(300 - gap))); // drop samples now older than 10 min
+  } catch {} // nothing saved yet
+  addEventListener('pagehide', () => localStorage.setItem('speedHistory', JSON.stringify({ t: Date.now(), h: history })));
+}
 
 function selfCheck() {
   console.assert(fmtSize(0) === '—', 'fmtSize(0)');
@@ -206,10 +213,10 @@ function drift() {
   box.style.transform = `translate(${x}px, ${y}px)`;
 }
 
-box.style.transition = 'none'; tick().then(() => { drift(); box.offsetWidth; box.style.transition = ''; });
+box.style.transition = 'none'; tick().then(() => { drift(); box.offsetWidth; box.style.transition = ''; drift(); }); // place, then start gliding right away
 setInterval(tick, 2000);
 setInterval(tickClock, 1000);
-setInterval(drift, 60000);
+setInterval(drift, 40000); // = the 40 s glide, so the block never stops moving
 addEventListener('resize', drift); // keeps the block on-screen when the window is resized
 </script>
 </body>
