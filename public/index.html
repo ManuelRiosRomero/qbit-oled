@@ -10,7 +10,7 @@
   body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #6b6b6b; }
   /* the whole block drifts around the screen so no pixel stays lit in one spot */
   #box { position: absolute; top: 0; left: 0; width: min(560px, 88vw);
-         transition: transform 40s ease-in-out, opacity 3s; }
+         transition: transform 40s ease-in-out; }
   #speed { font-size: 52px; font-weight: 200; color: #8c8c8c; letter-spacing: -1px; line-height: 1; }
   #speed small { font-size: 20px; color: #5a5a5a; margin-left: 6px; }
   #sub { font-size: 13px; margin: 8px 0 26px; color: #4f4f4f; }
@@ -22,14 +22,15 @@
   .track { height: 3px; background: #121212; border-radius: 2px; margin: 7px 0 5px; overflow: hidden; }
   .bar { height: 100%; border-radius: 2px; background: linear-gradient(90deg, #1f6f78, #3fa9a2);
          transition: width 1.8s linear; }
-  .meta { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; }
+  .meta { white-space: nowrap; font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; }
   .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: #6a5530; margin-left: 8px; }
   #clock { display: none; }
   #ctime { font-size: 88px; font-weight: 200; color: #5a5a5a; line-height: 1; letter-spacing: -2px; }
   #cdate { font-size: 14px; color: #3a3a3a; margin-top: 10px; }
   #cnote { font-size: 12px; color: #3a3a3a; margin-top: 4px; }
-  #box.idle #speed, #box.idle #sub, #box.idle #graph, #box.idle #list { display: none; }
+  #box.idle #speed, #box.idle #sub, #box.idle #graph, #box.idle #list, #box.idle #more { display: none; }
   #box.idle #clock { display: block; }
+  #box.err #graph { display: none; }
   #err { font-size: 14px; color: #7a4a4a; }
 </style>
 </head>
@@ -39,12 +40,14 @@
   <div id="sub"></div>
   <svg id="graph" viewBox="0 0 300 40" preserveAspectRatio="none"><path id="gfill"/><path id="gline"/></svg>
   <div id="list"></div>
+  <div id="more" class="meta"></div>
   <div id="clock"><div id="ctime"></div><div id="cdate"></div><div id="cnote">All downloads done</div></div>
   <div id="err"></div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
 const box = $('box'), list = $('list'), rows = new Map();
+const MAX_ROWS = 8; let lastH = 0; // lastH: box height at last render/error, to spot growth
 const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down, ?demo=stalled
 
 const TAGS = { stoppedDL: 'stopped', queuedDL: 'queued', stalledDL: 'stalled', metaDL: 'checking',
@@ -95,6 +98,9 @@ function selfCheck() {
     history.length = 0; history.push(...h); drawGraph();
     console.assert(!/NaN/.test($('gline').getAttribute('d') + $('gfill').getAttribute('d')), 'graph NaN ' + h);
   }
+  render(Array.from({ length: 12 }, (_, i) => ({ hash: 'x' + i, name: 'x', progress: .5, dlspeed: 1, eta: 1, state: 'downloading', size: 100, amount_left: 50, num_seeds: 0, num_leechs: 0 })));
+  console.assert(list.children.length === 8 && $('more').textContent === '+4 more' && rows.size === 8, 'row cap');
+  render([]); // clear; the next tick renders normal demo data
   history.length = 0; history.push(...saved); drawGraph();
 }
 if (demo !== null) selfCheck();
@@ -104,11 +110,10 @@ function tickClock() {
   $('ctime').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   $('cdate').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
 }
-function setIdle(on) { // clock block is a different size than the list, so re-drift on change only
+function setIdle(on) {
   if (box.classList.contains('idle') === on) return;
   box.classList.toggle('idle', on);
   if (on) tickClock();
-  drift();
 }
 
 function render(torrents) {
@@ -116,9 +121,11 @@ function render(torrents) {
     .sort((a, b) => (b.dlspeed > 0) - (a.dlspeed > 0) || b.progress - a.progress);
   const total = active.reduce((s, t) => s + t.dlspeed, 0);
   const [n, unit] = fmtSpeed(total);
-  $('speed').innerHTML = `${n}<small>${unit}</small>`;
+  const sm = document.createElement('small'); sm.textContent = unit;
+  $('speed').replaceChildren(n, sm);
+  box.classList.remove('err');
   const left = active.reduce((s, t) => s + leftOf(t), 0);
-  const etaTxt = total > 0 ? fmtEta(Math.round(left / total)) : '—';
+  const etaTxt = total > 0 && left > 0 ? fmtEta(Math.round(left / total)) : '—';
   const eta = etaTxt === '—' ? etaTxt : '~' + etaTxt;
   $('sub').textContent = active.length
     ? `${active.length} in progress · ${fmtSize(left)} to go · ${eta}`
@@ -128,7 +135,7 @@ function render(torrents) {
   $('err').textContent = '';
 
   const seen = new Set();
-  for (const t of active) {
+  for (const t of active.slice(0, MAX_ROWS)) {
     seen.add(t.hash);
     let r = rows.get(t.hash);
     if (!r) {
@@ -146,17 +153,23 @@ function render(torrents) {
       sizes = `${d.endsWith(z.slice(-2)) ? d.slice(0, -3) : d} / ${z}`; // drop the unit when both match
     }
     const meta = `${(t.progress * 100).toFixed(1)}% · ${sizes} · ${fmtSpeed(t.dlspeed).join(' ')} · ${fmtEta(t.eta)} · ${t.num_seeds + t.num_leechs} peers`;
-    r.querySelector('.meta').innerHTML = meta.replace(/ /g, '&nbsp;') + (tag ? `<span class="tag">${tag}</span>` : '');
+    const m = r.querySelector('.meta'); m.textContent = meta;
+    if (tag) { const s = document.createElement('span'); s.className = 'tag'; s.textContent = tag; m.append(s); }
     list.appendChild(r); // appendChild also moves existing rows into sorted order
   }
   for (const [h, r] of rows) if (!seen.has(h)) { r.remove(); rows.delete(h); }
+  $('more').textContent = active.length > MAX_ROWS ? `+${active.length - MAX_ROWS} more` : '';
+  if (lastH && box.offsetHeight > lastH) { box.style.transition = 'none'; drift(); box.offsetWidth; box.style.transition = ''; } // grew: re-place so it can't hang off-screen
+  lastH = box.offsetHeight;
 }
 
 function showError(msg) {
   setIdle(false); // an error is not "all done"
   $('speed').textContent = '–'; $('sub').textContent = '';
   for (const r of rows.values()) r.remove(); rows.clear();
+  $('more').textContent = ''; box.classList.add('err');
   $('err').textContent = msg;
+  lastH = box.offsetHeight;
 }
 
 const fake = [
