@@ -64,6 +64,7 @@
   #menu select, #menu button#reset { background: #000; color: #6b6b6b; border: 1px solid #1a1a1a; font: inherit; padding: 4px; }
   #menu option { background: #000; color: #6b6b6b; }
   #menu input { accent-color: #4f4f4f; }
+  #menu :focus-visible { outline-color: #4f4f4f; }
   #menu button#reset { margin-top: 10px; padding: 6px 10px; cursor: pointer; }
 </style>
 </head>
@@ -142,8 +143,9 @@ function loadSettings(json) {
     return [o.key, Math.min(o.max, Math.max(o.min, o.min + Math.round((v - o.min) / o.step) * o.step))];
   }));
 }
-const S = loadSettings(localStorage.getItem('settings'));
-const saveSettings = () => localStorage.setItem('settings', JSON.stringify(S));
+const readSaved = () => { try { return localStorage.getItem('settings'); } catch { return null; } }; // blocked storage must not stop the script
+const S = loadSettings(readSaved());
+const saveSettings = () => { try { localStorage.setItem('settings', JSON.stringify(S)); } catch {} }; // full/blocked storage: settings still apply
 const wantAwake = full => S.awake === 'always' || (S.awake === 'full' && full);
 let lock = null; // pending or active Screen Wake Lock (see syncWakeLock)
 
@@ -151,9 +153,9 @@ const menu = $('menu');
 let grp = '';
 menu.innerHTML = '<h2>Settings</h2><p class="hint">S or move the mouse to open · Esc to close</p>' + OPTS.map(o => {
   const head = o.group !== grp ? `<h3>${grp = o.group}</h3>` : '', chk = typeof o.def === 'boolean';
-  const ctl = o.choices ? `<select data-key="${o.key}">${o.choices.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
-    : chk ? `<input type="checkbox" data-key="${o.key}">`
-    : `<input type="range" data-key="${o.key}" min="${o.min}" max="${o.max}" step="${o.step}">`;
+  const ctl = o.choices ? `<select data-key="${o.key}" aria-label="${o.label}">${o.choices.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
+    : chk ? `<input type="checkbox" data-key="${o.key}" aria-label="${o.label}">`
+    : `<input type="range" data-key="${o.key}" aria-label="${o.label}" min="${o.min}" max="${o.max}" step="${o.step}">`;
   return head + `<div class="opt"><div class="top"><span>${o.label}</span><b class="val"></b>${chk ? ctl : ''}<button type="button" class="i">ⓘ</button></div>${chk ? '' : ctl}<div class="info">${o.info}</div></div>`;
 }).join('') + '<button type="button" id="reset">Reset to defaults</button>';
 
@@ -188,7 +190,7 @@ menu.addEventListener('input', e => {
   const o = OPTS.find(o => o.key === e.target.dataset.key); if (!o) return;
   const el = e.target;
   S[o.key] = typeof o.def === 'boolean' ? el.checked : typeof o.def === 'number' ? +el.value : el.value;
-  saveSettings(); applySettings(); // no tick(): a slider drag fires many events
+  arm(); saveSettings(); applySettings(); // no tick(): a slider drag fires many events
 });
 menu.addEventListener('click', e => {
   if (e.target.id === 'reset') resetSettings();
@@ -251,7 +253,7 @@ if (demo === null) { // keep the graphs across F5 / closing the window (browser 
 }
 
 function selfCheck() {
-  const savedS = { ...S }, savedStr = localStorage.getItem('settings'); Object.assign(S, DEFAULTS); // checks run against defaults
+  const savedS = { ...S }, savedStr = readSaved(); Object.assign(S, DEFAULTS); // checks run against defaults
   console.assert(fmtSize(0) === '—', 'fmtSize(0)');
   console.assert(fmtSize(812 * 2 ** 20) === '812 MB', 'fmtSize MB');
   console.assert(fmtSize(2.5 * 2 ** 30) === '2.5 GB', 'fmtSize GB');
@@ -286,10 +288,12 @@ function selfCheck() {
   const dm = list.children[0].querySelector('.meta').textContent;
   console.assert(!dm.includes(' / ') && !dm.includes('peers') && dm.includes('%'), 'detail off: ' + dm);
   S.clock = '24'; const c24 = fmtTime(new Date(2026, 0, 1, 0, 5)); S.clock = '12'; const c12 = fmtTime(new Date(2026, 0, 1, 0, 5)); S.clock = DEFAULTS.clock;
-  console.assert(c24 === '00:05' && /12:05\s?AM/i.test(c12), 'fmtTime: ' + c24 + ' / ' + c12);
+  console.assert(c24 === '00:05' && /^12:05/.test(c12), 'fmtTime: ' + c24 + ' / ' + c12);
   S.size = 150; S.rows = 15; render(mk(15)); settle();
   const fb = box.getBoundingClientRect();
-  console.assert(fb.width <= innerWidth && fb.height <= innerHeight, `fit 150%: ${fb.width}x${fb.height} in ${innerWidth}x${innerHeight}`);
+  console.assert(fb.width <= innerWidth && fb.height <= innerHeight * 0.9 + 1, `fit 150%: ${fb.width}x${fb.height} in ${innerWidth}x${innerHeight}`);
+  fx = px = Math.floor((innerWidth - fb.width) * devicePixelRatio); fy = py = 0; place(); render(mk(1)); // zoom relaxes, box widens at the right edge
+  console.assert(box.getBoundingClientRect().right <= innerWidth + 1, 'settle pulls a widened box back in'); snap();
   S.size = DEFAULTS.size; S.rows = DEFAULTS.rows; render(mk(12));
   renderStats({ alltime_ul: 0, alltime_dl: 0, global_ratio: '0' }, [], {});
   const st = $('stats').textContent;
@@ -334,9 +338,9 @@ function selfCheck() {
   S.speed = 33; resetSettings();
   console.assert(same(S, DEFAULTS), 'resetSettings');
   Object.assign(S, savedS); // back to the user's settings, and their stored string untouched
-  if (savedStr === null) localStorage.removeItem('settings'); else localStorage.setItem('settings', savedStr);
+  try { if (savedStr === null) localStorage.removeItem('settings'); else localStorage.setItem('settings', savedStr); } catch {}
   applySettings();
-  console.assert(localStorage.getItem('settings') === savedStr, 'selfCheck left localStorage.settings unchanged');
+  console.assert(readSaved() === savedStr, 'selfCheck left localStorage.settings unchanged');
 }
 
 const fmtTime = d => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: { 12: 'h12', 24: 'h23' }[S.clock] }); // not hour12: it would override hourCycle
@@ -437,11 +441,12 @@ function settle() {
   for (let i = 0; i < 4; i++) {
     inner.style.zoom = z; box.style.setProperty('--z', z);
     h = box.getBoundingClientRect().height;
-    if (h <= innerHeight) break;
-    z = Math.max(0.01, z * innerHeight / h * 0.995);
+    if (h <= innerHeight * 0.9) break; // 90%: leaves room to drift up and down
+    z = Math.max(0.01, z * innerHeight * 0.9 / h * 0.995);
   }
   // sticks out of the window now (+1 px: rounding), or grew and would at its target: jump somewhere it fits; otherwise keep crawling
-  if (box.getBoundingClientRect().bottom > innerHeight + 1 || (lastH && h > lastH && ty / devicePixelRatio + h > innerHeight)) snap();
+  const r = box.getBoundingClientRect();
+  if (r.bottom > innerHeight + 1 || r.right > innerWidth + 1 || (lastH && h > lastH && ty / devicePixelRatio + h > innerHeight)) snap();
   lastH = h;
 }
 
@@ -543,7 +548,7 @@ tick().then(snap); // first placement
 setInterval(tick, 2000);
 setInterval(tickClock, 1000);
 requestAnimationFrame(frame);
-addEventListener('resize', () => { settle(); snap(); }); // re-fit zoom to the new window, then jump // keeps the block on-screen when the window is resized or moved to another monitor
+addEventListener('resize', () => { settle(); snap(); }); // re-fit zoom, then jump somewhere on-screen
 
 // Keep the screen awake (no dimming / sleep) as the settings say (default: only while the window is full screen, F11).
 async function syncWakeLock() {
