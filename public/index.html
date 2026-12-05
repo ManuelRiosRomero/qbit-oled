@@ -9,9 +9,8 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
   body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #6b6b6b; }
-  /* the whole block drifts around the screen so no pixel stays lit in one spot */
-  #box { position: absolute; top: 0; left: 0; width: min(560px, 88vw);
-         transition: transform 40s ease-in-out; }
+  /* the whole block crawls around the screen, one whole pixel at a time, so no pixel stays lit in one spot */
+  #box { position: absolute; top: 0; left: 0; width: min(560px, 88vw); }
   #speed { font-size: 52px; font-weight: 200; color: #8c8c8c; letter-spacing: -1px; line-height: 1; }
   #speed small { font-size: 20px; color: #5a5a5a; margin-left: 6px; }
   #sub { font-size: 13px; margin: 8px 0 26px; color: #4f4f4f; }
@@ -60,7 +59,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const box = $('box'), list = $('list'), rows = new Map();
-const MAX_ROWS = 8; let lastH = 0, ty = 0, busy = false; // lastH: box height at last render/error, to spot growth
+const MAX_ROWS = 8; let lastH = 0, px = 0, py = 0, tx = 0, ty = 0, busy = false; // px/py: box position, tx/ty: target (device pixels) // lastH: box height at last render/error, to spot growth
 const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down, ?demo=stalled
 
 const TAGS = { stoppedDL: 'stopped', queuedDL: 'queued', stalledDL: 'stalled', metaDL: 'checking',
@@ -245,8 +244,8 @@ function render(torrents) {
   settle();
 }
 function settle() {
-  // grew AND would stick out of the window (current glide position or target): re-place; otherwise let it glide
-  if (lastH && box.offsetHeight > lastH && (box.getBoundingClientRect().bottom > innerHeight || ty + box.offsetHeight > innerHeight)) { box.style.transition = 'none'; drift(); box.offsetWidth; box.style.transition = ''; } // grew: re-place so it can't hang off-screen
+  // grew AND would stick out of the window (now or at its target): jump somewhere it fits; otherwise keep crawling
+  if (lastH && box.offsetHeight > lastH && (box.getBoundingClientRect().bottom > innerHeight || ty / devicePixelRatio + box.offsetHeight > innerHeight)) snap();
   lastH = box.offsetHeight;
 }
 
@@ -323,18 +322,24 @@ async function tickBody() {
   }
 }
 
-function drift() {
-  const x = Math.random() * Math.max(0, innerWidth - box.offsetWidth);
-  const y = Math.random() * Math.max(0, innerHeight - box.offsetHeight);
-  ty = y;
-  box.style.transform = `translate(${x}px, ${y}px)`;
+// Movement works in whole device pixels: text drawn between pixels looks blurred and shimmers while moving.
+function drift() { // pick a new random target where the whole box fits
+  const d = devicePixelRatio;
+  tx = Math.floor(Math.random() * Math.max(0, innerWidth - box.offsetWidth) * d);
+  ty = Math.floor(Math.random() * Math.max(0, innerHeight - box.offsetHeight) * d);
+}
+function place() { box.style.transform = `translate(${px / devicePixelRatio}px, ${py / devicePixelRatio}px)`; }
+function snap() { drift(); px = tx; py = ty; place(); }
+function step() { // crawl 1 pixel toward the target; pick a new one on arrival
+  if (px === tx && py === ty) drift();
+  px += Math.sign(tx - px); py += Math.sign(ty - py); place();
 }
 
-box.style.transition = 'none'; tick().then(() => { drift(); box.offsetWidth; box.style.transition = ''; drift(); }); // place, then start gliding right away
+tick().then(snap); // first placement
 setInterval(tick, 2000);
 setInterval(tickClock, 1000);
-setInterval(drift, 40000); // = the 40 s glide, so the block never stops moving
-addEventListener('resize', drift); // keeps the block on-screen when the window is resized
+setInterval(step, 100); // 10 pixels per second
+addEventListener('resize', snap); // keeps the block on-screen when the window is resized or moved to another monitor
 
 // Keep the screen awake (no dimming / sleep) only while the window is full screen (F11).
 let lock = null; // pending or active Screen Wake Lock
