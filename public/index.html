@@ -31,7 +31,8 @@
   #ratio small { font-size: 14px; color: #5a5a5a; margin-left: 8px; letter-spacing: 0; }
   #alltime { font-size: 13px; color: #4f4f4f; margin: 8px 0 22px; }
   #seedhead { font-size: 13px; color: #5a5a5a; margin-bottom: 12px; }
-  .peers { font-size: 12px; color: #4f4f4f; }
+  .peers { font-size: 12px; color: #4f4f4f; margin-left: 14px; }
+  .peers div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #box.idle #speed, #box.idle #sub, #box.idle #graph, #box.idle #list, #box.idle #more { display: none; }
   #box.idle #stats { display: block; }
   #box.err #graph { display: none; }
@@ -123,6 +124,19 @@ function selfCheck() {
   renderStats({ alltime_ul: 0, alltime_dl: 0, global_ratio: '0' }, [], {});
   const st = $('stats').textContent;
   console.assert(!/NaN|Infinity/.test(st) && st.includes('Not seeding right now'), 'renderStats empty');
+  const fp = { '1.2.3.4:6881': { country: '', client: '', up_speed: 5, progress: 1 }, '5.6.7.8:1': { country: 'Italy', client: 'FDM/6.34.3.6948', up_speed: 9e3, progress: .426 } };
+  for (let i = 0; i < 6; i++) fp['9.9.9.' + i + ':1'] = { country: 'C' + i, client: 'libtorrent/1.2.2.0', up_speed: (i + 2) * 1e4, progress: .5 };
+  fp['8.8.8.8:1'] = { country: 'Z', client: 'x', up_speed: 0, progress: 0 };
+  const T = [{ hash: 'h', name: 'n', state: 'uploading', upspeed: 1, uploaded: 1, ratio: 1 }];
+  renderStats({}, T, { h: fp });
+  const pl = [...document.querySelectorAll('#seedlist .peers div')].map(d => d.textContent);
+  console.assert(pl.length === 5, 'peer lines capped at 5: ' + pl.length);
+  console.assert(pl[0] === 'C5 · libtorrent 1.2 · 68 KB/s · they have 50%' && pl[4].startsWith('C1'), 'peers sorted desc: ' + pl[0]);
+  console.assert(fmtClient('FDM/6.34.3.6948') === 'FDM 6.34' && fmtClient('qBittorrent/5.1.4') === 'qBittorrent 5.1', 'fmtClient');
+  renderStats({}, T, { h: { a: fp['1.2.3.4:6881'] } });
+  const txt = $('seedlist').textContent;
+  console.assert(txt.includes('unknown country · unknown app'), 'placeholders');
+  console.assert(!/\d+\.\d+\.\d+\.\d+/.test(pl.join('') + txt), 'no IPs rendered');
   render([]); // clear; the next tick renders normal demo data
   history.length = 0; history.push(...saved); drawGraph();
 }
@@ -134,7 +148,15 @@ function tickClock() {
 }
 const SEEDING = ['uploading', 'stalledUP', 'forcedUP', 'queuedUP', 'checkingUP'];
 const num2 = x => { const n = parseFloat(x); return Number.isFinite(n) && n >= 0 ? n.toFixed(2) : '—'; }; // API ratio may be a string
-function renderStats(ss, torrents, peersByHash) { // peersByHash: used by Task 2
+const fmtClient = c => (c || '').trim() ? c.trim().replace('/', ' ').replace(/(\d+\.\d+)[.\d]*/, '$1') : 'unknown app'; // "libtorrent/1.2.2.0" -> "libtorrent 1.2"
+function peerLines(peers) { // never shows ip:port; only peers we are sending to right now
+  return Object.values(peers || {}).filter(q => q.up_speed > 0).sort((a, b) => b.up_speed - a.up_speed).slice(0, 5).map(q => {
+    const d = document.createElement('div');
+    d.textContent = `${q.country || 'unknown country'} · ${fmtClient(q.client)} · ${fmtSpeed(q.up_speed).join(' ')} · they have ${Math.round(q.progress * 100) || 0}%`;
+    return d;
+  });
+}
+function renderStats(ss, torrents, peersByHash) { // peersByHash: { [torrent hash]: torrentPeers .peers object }
   const seeding = torrents.filter(t => SEEDING.includes(t.state)).sort((a, b) => b.upspeed - a.upspeed);
   const sending = seeding.filter(t => t.upspeed > 0);
   const up = Number.isFinite(ss.up_info_speed) ? ss.up_info_speed : sending.reduce((s, t) => s + t.upspeed, 0);
@@ -149,6 +171,7 @@ function renderStats(ss, torrents, peersByHash) { // peersByHash: used by Task 2
     const m = document.createElement('div'); m.className = 'meta';
     m.textContent = `${t.upspeed > 0 ? fmtSpeed(t.upspeed).join(' ') : 'idle'} · ${fmtSize(t.uploaded)} sent · ratio ${num2(t.ratio)}`;
     const p = document.createElement('div'); p.className = 'peers';
+    p.append(...peerLines(peersByHash[t.hash]));
     r.append(n, m, p); return r;
   }));
   settle();
@@ -232,6 +255,16 @@ const fakeDone = [ // ?demo=idle seeding list
   { hash: 'u2', name: 'Bloodborne', state: 'stalledUP', upspeed: 0, uploaded: 3.4 * 2 ** 30, ratio: .24, num_leechs: 0 },
   { hash: 'u3', name: 'stopped-torrent', state: 'stoppedUP', upspeed: 0, uploaded: 2 ** 30, ratio: 1, num_leechs: 0 },
 ];
+const fakePeers = { u1: { // keys look like real ip:port on purpose, so the no-IP check means something
+  '81.20.14.3:6881': { country: 'Italy', client: 'qBittorrent/5.1.4', up_speed: 4.2e5, progress: .43 },
+  '92.4.55.8:51413': { country: 'Germany', client: 'libtorrent/1.2.2.0', up_speed: 3.1e5, progress: .12 },
+  '24.7.9.200:6881': { country: 'United States', client: 'FDM/6.34.3.6948', up_speed: 2.6e5, progress: .8 },
+  '77.1.2.3:20000': { country: 'France', client: 'Transmission/4.0.6', up_speed: 2.2e5, progress: .05 },
+  '5.18.1.9:6881': { country: 'Brazil', client: 'qBittorrent/4.6.2', up_speed: 1.5e5, progress: .67 },
+  '31.9.8.7:6881': { country: 'Japan', client: 'µTorrent/3.6.0', up_speed: 9e4, progress: .31 },
+  '62.3.4.5:6881': { country: '', client: '', up_speed: 4e4, progress: .02 },
+  '45.6.7.8:6881': { country: 'Spain', client: 'Deluge/2.1.1', up_speed: 0, progress: .9 },
+  '11.12.13.14:6881': { country: 'Poland', client: 'qBittorrent/5.0.0', up_speed: 0, progress: 1 } } };
 const fakeState = { alltime_ul: 1.755e12, alltime_dl: 1.16e12, global_ratio: '1.51', up_info_speed: 2.7e6 };
 for (const t of fake) t.amount_left = t.size * (1 - t.progress);
 
@@ -242,7 +275,7 @@ async function tick() {
     if (demo === 'down') return showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
     for (const t of fake) if (t.dlspeed) { t.progress = Math.min(1, t.progress + .003); t.dlspeed *= .9 + Math.random() * .2; t.amount_left = t.size * (1 - t.progress); }
     render(demo === 'idle' ? [] : demo === 'stalled' ? fake.map(t => ({ ...t, dlspeed: 0 })) : fake);
-    if (demo === 'idle') renderStats(fakeState, fakeDone, {});
+    if (demo === 'idle') renderStats(fakeState, fakeDone, fakePeers);
     return;
   }
   try {
@@ -252,7 +285,14 @@ async function tick() {
     const ts = await res.json();
     render(ts);
     if (box.classList.contains('idle')) { // stats are optional: on failure keep the old panel, no error screen
-      try { renderStats((await (await fetch('api/v2/sync/maindata?rid=0', { cache: 'no-store' })).json()).server_state, ts, {}); } catch {}
+      try {
+        const ss = (await (await fetch('api/v2/sync/maindata?rid=0', { cache: 'no-store' })).json()).server_state, peersByHash = {};
+        const top = ts.filter(t => SEEDING.includes(t.state) && t.upspeed > 0).sort((a, b) => b.upspeed - a.upspeed).slice(0, 3);
+        await Promise.all(top.map(async t => { // a failed fetch just means no peer lines for that torrent
+          try { peersByHash[t.hash] = (await (await fetch(`api/v2/sync/torrentPeers?hash=${encodeURIComponent(t.hash)}&rid=0`, { cache: 'no-store' })).json()).peers; } catch {}
+        }));
+        if (box.classList.contains('idle')) renderStats(ss, ts, peersByHash); // box may have left idle during the awaits
+      } catch {}
     }
   } catch {
     showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
