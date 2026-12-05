@@ -60,7 +60,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const box = $('box'), list = $('list'), rows = new Map();
-const MAX_ROWS = 8; let lastH = 0; // lastH: box height at last render/error, to spot growth
+const MAX_ROWS = 8; let lastH = 0, ty = 0, busy = false; // lastH: box height at last render/error, to spot growth
 const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down, ?demo=stalled
 
 const TAGS = { stoppedDL: 'stopped', queuedDL: 'queued', stalledDL: 'stalled', metaDL: 'checking',
@@ -78,6 +78,7 @@ function fmtSize(b) {
   if (b >= 2 ** 20) return Math.round(b / 2 ** 20) + ' MB';
   return Math.round(b / 1024) + ' KB';
 }
+const fmtSizeZ = b => b === 0 ? '0 KB' : fmtSize(b); // real zero is 0 KB; '—' stays for missing/NaN
 function leftOf(t) { return Math.max(0, Math.min(t.amount_left, t.size > 0 ? t.size : Infinity)) || 0; } // clamp odd values
 function fmtEta(s) {
   if (s >= 8640000 || s < 0) return '—'; // qBittorrent uses 8640000 for "unknown / infinite"
@@ -136,7 +137,7 @@ function selfCheck() {
   renderStats({ alltime_ul: 0, alltime_dl: 0, global_ratio: '0' }, [], {});
   const st = $('stats').textContent;
   console.assert(!/NaN|Infinity/.test(st) && st.includes('Not seeding right now'), 'renderStats empty');
-  const fp = { '1.2.3.4:6881': { country: '', client: '', up_speed: 5, progress: 1 }, '5.6.7.8:1': { country: 'Italy', client: 'FDM/6.34.3.6948', up_speed: 9e3, progress: .426 } };
+  const fp = { '1.2.3.4:6881': { country: '', client: '', up_speed: 2048, progress: 1 }, '5.6.7.8:1': { country: 'Italy', client: 'FDM/6.34.3.6948', up_speed: 9e3, progress: .426 } };
   for (let i = 0; i < 6; i++) fp['9.9.9.' + i + ':1'] = { country: 'C' + i, client: 'libtorrent/1.2.2.0', up_speed: (i + 2) * 1e4, progress: .5 };
   fp['8.8.8.8:1'] = { country: 'Z', client: 'x', up_speed: 0, progress: 0 };
   const T = [{ hash: 'h', name: 'n', state: 'uploading', upspeed: 1, uploaded: 1, ratio: 1 }];
@@ -144,6 +145,8 @@ function selfCheck() {
   const pl = [...document.querySelectorAll('#seedlist .peers div')].map(d => d.textContent);
   console.assert(pl.length === 5, 'peer lines capped at 5: ' + pl.length);
   console.assert(pl[0] === 'C5 · libtorrent 1.2 · 68 KB/s · they have 50%' && pl[4].startsWith('C1'), 'peers sorted desc: ' + pl[0]);
+  console.assert(!/\d+\.\d+\.\d+/.test(fmtClient('Deluge 2.1.1 (libtorrent 2.0.9.0)')), 'fmtClient all versions: ' + fmtClient('Deluge 2.1.1 (libtorrent 2.0.9.0)'));
+  console.assert(fmtSizeZ(0) === '0 KB' && fmtSizeZ(NaN) === '—', 'fmtSizeZ');
   console.assert(fmtClient('FDM/6.34.3.6948') === 'FDM 6.34' && fmtClient('qBittorrent/5.1.4') === 'qBittorrent 5.1', 'fmtClient');
   renderStats({}, T, { h: { a: fp['1.2.3.4:6881'] } });
   const txt = $('seedlist').textContent;
@@ -161,9 +164,9 @@ function tickClock() {
 }
 const SEEDING = ['uploading', 'stalledUP', 'forcedUP', 'queuedUP', 'checkingUP'];
 const num2 = x => { const n = parseFloat(x); return Number.isFinite(n) && n >= 0 ? n.toFixed(2) : '—'; }; // API ratio may be a string
-const fmtClient = c => (c || '').trim() ? c.trim().replace('/', ' ').replace(/(\d+\.\d+)[.\d]*/, '$1') : 'unknown app'; // "libtorrent/1.2.2.0" -> "libtorrent 1.2"
+const fmtClient = c => (c || '').trim() ? c.trim().replace('/', ' ').replace(/(\d+\.\d+)[.\d]*/g, '$1') : 'unknown app'; // "libtorrent/1.2.2.0" -> "libtorrent 1.2"
 function peerLines(peers) { // never shows ip:port; only peers we are sending to right now
-  return Object.values(peers || {}).filter(q => q.up_speed > 0).sort((a, b) => b.up_speed - a.up_speed).slice(0, 5).map(q => {
+  return Object.values(peers || {}).filter(q => q.up_speed >= 1024).sort((a, b) => b.up_speed - a.up_speed).slice(0, 5).map(q => {
     const d = document.createElement('div');
     d.textContent = `${q.country || 'unknown country'} · ${fmtClient(q.client)} · ${fmtSpeed(q.up_speed).join(' ')} · they have ${Math.round(q.progress * 100) || 0}%`;
     return d;
@@ -171,18 +174,18 @@ function peerLines(peers) { // never shows ip:port; only peers we are sending to
 }
 function renderStats(ss, torrents, peersByHash) { // peersByHash: { [torrent hash]: torrentPeers .peers object }
   const seeding = torrents.filter(t => SEEDING.includes(t.state)).sort((a, b) => b.upspeed - a.upspeed);
-  const sending = seeding.filter(t => t.upspeed > 0);
+  const sending = seeding.filter(t => t.upspeed >= 1024);
   const up = Number.isFinite(ss.up_info_speed) ? ss.up_info_speed : sending.reduce((s, t) => s + t.upspeed, 0);
   const peers = sending.reduce((s, t) => s + (t.num_leechs || 0), 0);
   const lbl = document.createElement('small'); lbl.textContent = 'share ratio';
   $('ratio').replaceChildren(num2(ss.global_ratio), lbl);
-  $('alltime').textContent = `↑ ${fmtSize(ss.alltime_ul)} uploaded · ↓ ${fmtSize(ss.alltime_dl)} downloaded`;
+  $('alltime').textContent = `↑ ${fmtSizeZ(ss.alltime_ul)} uploaded · ↓ ${fmtSizeZ(ss.alltime_dl)} downloaded`;
   $('seedhead').textContent = seeding.length ? `Seeding now · ↑ ${fmtSpeed(up).join(' ')} · ${peers} peers connected` : 'Not seeding right now';
   $('seedlist').replaceChildren(...seeding.slice(0, 5).map(t => {
     const r = document.createElement('div'); r.className = 'row';
     const n = document.createElement('div'); n.className = 'name'; n.textContent = t.name; // untrusted
     const m = document.createElement('div'); m.className = 'meta';
-    m.textContent = `${t.upspeed > 0 ? fmtSpeed(t.upspeed).join(' ') : 'idle'} · ${fmtSize(t.uploaded)} sent · ratio ${num2(t.ratio)}`;
+    m.textContent = `${t.upspeed >= 1024 ? fmtSpeed(t.upspeed).join(' ') : 'idle'} · ${fmtSizeZ(t.uploaded)} sent · ratio ${num2(t.ratio)}`;
     const p = document.createElement('div'); p.className = 'peers';
     p.append(...peerLines(peersByHash[t.hash]));
     r.append(n, m, p); return r;
@@ -242,7 +245,8 @@ function render(torrents) {
   settle();
 }
 function settle() {
-  if (lastH && box.offsetHeight > lastH) { box.style.transition = 'none'; drift(); box.offsetWidth; box.style.transition = ''; } // grew: re-place so it can't hang off-screen
+  // grew AND would stick out of the window (current glide position or target): re-place; otherwise let it glide
+  if (lastH && box.offsetHeight > lastH && (box.getBoundingClientRect().bottom > innerHeight || ty + box.offsetHeight > innerHeight)) { box.style.transition = 'none'; drift(); box.offsetWidth; box.style.transition = ''; } // grew: re-place so it can't hang off-screen
   lastH = box.offsetHeight;
 }
 
@@ -284,6 +288,11 @@ for (const t of fake) t.amount_left = t.size * (1 - t.progress);
 
 if (demo !== null) selfCheck(); // after all consts exist
 async function tick() {
+  if (busy) return; // previous tick still waiting on the network
+  busy = true;
+  try { await tickBody(); } finally { busy = false; }
+}
+async function tickBody() {
   if (demo !== null) {
     if (demo === '403') return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
     if (demo === 'down') return showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
@@ -294,17 +303,17 @@ async function tick() {
     return;
   }
   try {
-    const res = await fetch('api/v2/torrents/info', { cache: 'no-store' });
+    const res = await fetch('api/v2/torrents/info', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (res.status === 403) return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
     if (!res.ok) return showError(`qBittorrent answered ${res.status}.`);
     const ts = await res.json();
     render(ts);
     if (box.classList.contains('idle')) { // stats are optional: on failure keep the old panel, no error screen
       try {
-        const ss = (await (await fetch('api/v2/sync/maindata?rid=0', { cache: 'no-store' })).json()).server_state, peersByHash = {};
-        const top = ts.filter(t => SEEDING.includes(t.state) && t.upspeed > 0).sort((a, b) => b.upspeed - a.upspeed).slice(0, 3);
+        const ss = (await (await fetch('api/v2/sync/maindata?rid=0', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).server_state, peersByHash = {};
+        const top = ts.filter(t => SEEDING.includes(t.state) && t.upspeed >= 1024).sort((a, b) => b.upspeed - a.upspeed).slice(0, 3);
         await Promise.all(top.map(async t => { // a failed fetch just means no peer lines for that torrent
-          try { peersByHash[t.hash] = (await (await fetch(`api/v2/sync/torrentPeers?hash=${encodeURIComponent(t.hash)}&rid=0`, { cache: 'no-store' })).json()).peers; } catch {}
+          try { peersByHash[t.hash] = (await (await fetch(`api/v2/sync/torrentPeers?hash=${encodeURIComponent(t.hash)}&rid=0`, { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).peers; } catch {}
         }));
         if (box.classList.contains('idle')) renderStats(ss, ts, peersByHash); // box may have left idle during the awaits
       } catch {}
@@ -317,6 +326,7 @@ async function tick() {
 function drift() {
   const x = Math.random() * Math.max(0, innerWidth - box.offsetWidth);
   const y = Math.random() * Math.max(0, innerHeight - box.offsetHeight);
+  ty = y;
   box.style.transform = `translate(${x}px, ${y}px)`;
 }
 
