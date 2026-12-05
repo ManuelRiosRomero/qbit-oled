@@ -7,7 +7,8 @@
 <title>Downloads</title>
 <link rel="icon" href="icon.ico">
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body.nocursor, body.nocursor * { cursor: none; }
   body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #6b6b6b; }
   /* the whole block crawls around the screen, one whole pixel at a time, so no pixel stays lit in one spot */
   /* will-change puts the block on its own see-through layer; Edge then smooths its text in plain grey instead of
@@ -39,6 +40,26 @@
   #box.idle #stats { display: block; }
   #box.err #graph { display: none; }
   #err { font-size: 14px; color: #7a4a4a; }
+  /* settings panel: hidden off-screen until S / mouse move; text never brighter than #6b6b6b */
+  #menu { position: fixed; top: 0; right: 0; bottom: 0; width: 300px; box-sizing: border-box; padding: 16px 18px; overflow-y: auto;
+          background: #000; border-left: 1px solid #1a1a1a; font-size: 12px; color: #6b6b6b; z-index: 10; color-scheme: dark;
+          scrollbar-color: #1a1a1a #000; transform: translateX(100%); visibility: hidden; transition: transform .2s, visibility 0s .2s; }
+  #menu.open { transform: none; visibility: visible; transition-delay: 0s; }
+  #menu h2 { font-size: 13px; font-weight: normal; margin: 0 0 4px; }
+  #menu h3 { font-size: 10px; font-weight: normal; text-transform: uppercase; letter-spacing: 1px; color: #4f4f4f; margin: 20px 0 8px; }
+  #menu .hint, #menu .info { color: #4f4f4f; margin: 0; }
+  #menu .opt { margin-bottom: 12px; }
+  #menu .top { display: flex; align-items: center; gap: 8px; }
+  #menu .top span { flex: 1; }
+  #menu .val { font-weight: normal; color: #4f4f4f; }
+  #menu .i { background: none; border: 0; padding: 0; font: inherit; color: #4f4f4f; cursor: pointer; }
+  #menu .info { display: none; font-size: 11px; line-height: 1.4; margin-top: 4px; }
+  #menu .info.show, #menu .top:has(.i:hover) ~ .info { display: block; }
+  #menu select, #menu input[type=range] { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 0; }
+  #menu select, #menu button#reset { background: #000; color: #6b6b6b; border: 1px solid #1a1a1a; font: inherit; padding: 4px; }
+  #menu option { background: #000; color: #6b6b6b; }
+  #menu input { accent-color: #4f4f4f; }
+  #menu button#reset { margin-top: 10px; padding: 6px 10px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -58,12 +79,119 @@
   </div>
   <div id="err"></div>
 </div>
+<div id="menu"></div>
 <script>
 const $ = id => document.getElementById(id);
 const box = $('box'), list = $('list'), rows = new Map();
 const MAX_ROWS = 8; let lastH = 0, px = 0, py = 0, tx = 0, ty = 0, fx = 0, fy = 0, lastT = 0, busy = false; // px/py: drawn box position, fx/fy: exact position, tx/ty: target (device pixels) // lastH: box height at last render/error, to spot growth
 const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down, ?demo=stalled
 
+// ---- settings (saved in localStorage 'settings'; every default = the original behaviour) ----
+const OPTS = [
+  { key: 'move', group: 'Screen care', label: 'Movement', def: 'crawl', choices: [['crawl', 'Pixel crawl'], ['glide', 'Smooth glide']],
+    info: 'Pixel crawl keeps text sharp. Smooth glide looks softer but the text can shimmer. Both protect against burn-in.' },
+  { key: 'speed', group: 'Screen care', label: 'Movement speed', def: 10, min: 2, max: 60, step: 1, unit: ' px/s',
+    info: 'How fast the block wanders, in screen pixels per second. Slower is calmer; faster spreads wear more evenly.' },
+  { key: 'smooth', group: 'Screen care', label: 'Text smoothing', def: 'grey', choices: [['grey', 'Grey (OLED)'], ['cleartype', 'ClearType (LCD)']],
+    info: 'OLED screens show coloured edges with ClearType. Grey smoothing avoids that. Pick ClearType on a regular LCD.' },
+  { key: 'awake', group: 'Screen care', label: 'Keep screen awake', def: 'full', choices: [['full', 'Only in full screen'], ['always', 'Always'], ['never', 'Never']],
+    info: 'Stops Windows from dimming or sleeping the screen while this is open. Full screen is F11. Never lets Windows sleep on its normal timer.' },
+  { key: 'hidePointer', group: 'Screen care', label: 'Hide mouse pointer', def: true,
+    info: "Hides the pointer over this window so it doesn't sit still on the screen. It comes back while this menu is open." },
+  { key: 'size', group: 'Look', label: 'Text size', def: 100, min: 80, max: 150, step: 10, unit: '%',
+    info: 'Makes everything in the moving block bigger or smaller.' },
+  { key: 'bright', group: 'Look', label: 'Brightness', def: 100, min: 40, max: 100, step: 5, unit: '%',
+    info: 'Dimmer text wears an OLED screen more slowly. 100% is the normal brightness.' },
+  { key: 'clock', group: 'Look', label: 'Clock', def: 'system', choices: [['system', 'System'], ['12', '12-hour'], ['24', '24-hour']],
+    info: 'System follows your Windows time format.' },
+  { key: 'rows', group: 'Downloading', label: 'Torrents shown', def: 8, min: 3, max: 15, step: 1,
+    info: 'How many downloads are listed. The rest are counted as "+N more".' },
+  { key: 'graph', group: 'Downloading', label: 'Speed graph', def: true,
+    info: 'The line showing download speed over the last 10 minutes.' },
+  { key: 'detail', group: 'Downloading', label: 'Size and peers', def: true,
+    info: "Shows how much is downloaded out of the total size, and how many other computers (peers) you're connected to, for each torrent." },
+  { key: 'idle', group: 'When idle', label: 'When nothing downloads', def: 'stats', choices: [['stats', 'Seeding stats'], ['clock', 'Big clock'], ['black', 'Nothing (black)']],
+    info: "Seeding stats show what you're sharing back. Big clock is the original look. Nothing leaves the screen fully black." },
+  { key: 'peers', group: 'When idle', label: 'Show peers', def: true,
+    info: "Peers are other people's computers downloading from you. Shows their country and app, never their address." },
+  { key: 'peersPer', group: 'When idle', label: 'Peers per torrent', def: 5, min: 1, max: 10, step: 1,
+    info: 'How many peers to list under each torrent, fastest first.' },
+  { key: 'peersTop', group: 'When idle', label: 'Torrents with peers', def: 3, min: 1, max: 5, step: 1,
+    info: 'How many of your busiest torrents list their peers. Each one asks qBittorrent for more data every 2 seconds.' },
+  { key: 'upGraph', group: 'When idle', label: 'Upload graph', def: true,
+    info: 'The line showing upload speed over the last 10 minutes.' },
+  { key: 'remember', group: 'When idle', label: 'Remember graphs', def: true,
+    info: 'Keeps the last 10 minutes of graphs when you reload (F5) or reopen the window.' },
+];
+const DEFAULTS = Object.fromEntries(OPTS.map(o => [o.key, o.def]));
+// pure: JSON text (or null) -> full settings object; bad/unknown/out-of-range values fall back or get clamped
+function loadSettings(json) {
+  let raw; try { raw = JSON.parse(json); } catch {}
+  if (!raw || typeof raw !== 'object') raw = {};
+  return Object.fromEntries(OPTS.map(o => {
+    const v = raw[o.key];
+    if (typeof o.def === 'boolean') return [o.key, typeof v === 'boolean' ? v : o.def];
+    if (o.choices) return [o.key, o.choices.some(c => c[0] === v) ? v : o.def];
+    if (typeof v !== 'number' || !Number.isFinite(v)) return [o.key, o.def];
+    return [o.key, Math.min(o.max, Math.max(o.min, o.min + Math.round((v - o.min) / o.step) * o.step))];
+  }));
+}
+const S = loadSettings(localStorage.getItem('settings'));
+const saveSettings = () => localStorage.setItem('settings', JSON.stringify(S));
+const wantAwake = full => S.awake === 'always' || (S.awake === 'full' && full);
+let lock = null; // pending or active Screen Wake Lock (see syncWakeLock)
+
+const menu = $('menu');
+let grp = '';
+menu.innerHTML = '<h2>Settings</h2><p class="hint">S or move the mouse to open · Esc to close</p>' + OPTS.map(o => {
+  const head = o.group !== grp ? `<h3>${grp = o.group}</h3>` : '', chk = typeof o.def === 'boolean';
+  const ctl = o.choices ? `<select data-key="${o.key}">${o.choices.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
+    : chk ? `<input type="checkbox" data-key="${o.key}">`
+    : `<input type="range" data-key="${o.key}" min="${o.min}" max="${o.max}" step="${o.step}">`;
+  return head + `<div class="opt"><div class="top"><span>${o.label}</span><b class="val"></b>${chk ? ctl : ''}<button type="button" class="i">ⓘ</button></div>${chk ? '' : ctl}<div class="info">${o.info}</div></div>`;
+}).join('') + '<button type="button" id="reset">Reset to defaults</button>';
+
+function applySettings() { // idempotent: pushes S into the panel, CSS and wake lock
+  for (const o of OPTS) {
+    const el = menu.querySelector(`[data-key="${o.key}"]`);
+    if (typeof o.def === 'boolean') el.checked = S[o.key]; else el.value = S[o.key];
+    if (o.min !== undefined) el.closest('.opt').querySelector('.val').textContent = S[o.key] + (o.unit || '');
+  }
+  box.style.willChange = S.smooth === 'grey' ? 'transform' : 'auto';
+  document.body.classList.toggle('nocursor', S.hidePointer && !menu.classList.contains('open'));
+  syncWakeLock();
+}
+function resetSettings() { Object.assign(S, DEFAULTS); saveSettings(); applySettings(); }
+
+let menuTimer = 0, mx, my;
+const arm = () => { clearTimeout(menuTimer); menuTimer = setTimeout(() => showMenu(false), 10000); }; // close 10 s after the last input
+function showMenu(on) {
+  menu.classList.toggle('open', on);
+  if (on) arm(); else { clearTimeout(menuTimer); if (menu.contains(document.activeElement)) document.activeElement.blur(); }
+  applySettings(); // pointer shows while open
+}
+menu.addEventListener('input', e => {
+  const o = OPTS.find(o => o.key === e.target.dataset.key); if (!o) return;
+  const el = e.target;
+  S[o.key] = typeof o.def === 'boolean' ? el.checked : typeof o.def === 'number' ? +el.value : el.value;
+  saveSettings(); applySettings(); // no tick(): a slider drag fires many events
+});
+menu.addEventListener('click', e => {
+  if (e.target.id === 'reset') resetSettings();
+  else if (e.target.classList.contains('i')) e.target.closest('.opt').querySelector('.info').classList.toggle('show');
+});
+addEventListener('keydown', e => {
+  const open = menu.classList.contains('open');
+  if (e.key === 'Escape') { if (open) showMenu(false); }
+  else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); showMenu(!open); } // preventDefault: no <select> type-ahead
+  else if (open) arm();
+});
+addEventListener('mousemove', e => { // only a real move counts: Chromium also fires this when the box drifts under a parked pointer
+  const first = mx === undefined, moved = e.screenX !== mx || e.screenY !== my;
+  mx = e.screenX; my = e.screenY;
+  if (first || !moved) return;
+  if (menu.classList.contains('open')) arm(); else showMenu(true);
+});
 const TAGS = { stoppedDL: 'stopped', queuedDL: 'queued', stalledDL: 'stalled', metaDL: 'checking',
   forcedMetaDL: 'checking', checkingDL: 'checking', checkingResumeData: 'checking',
   error: 'error', missingFiles: 'error', moving: 'moving', allocating: 'allocating' };
@@ -108,6 +236,7 @@ if (demo === null) { // keep the graphs across F5 / closing the window (browser 
 }
 
 function selfCheck() {
+  const savedS = { ...S }, savedStr = localStorage.getItem('settings'); Object.assign(S, DEFAULTS); // checks run against defaults
   console.assert(fmtSize(0) === '—', 'fmtSize(0)');
   console.assert(fmtSize(812 * 2 ** 20) === '812 MB', 'fmtSize MB');
   console.assert(fmtSize(2.5 * 2 ** 30) === '2.5 GB', 'fmtSize GB');
@@ -156,6 +285,20 @@ function selfCheck() {
   render([]); // clear; the next tick renders normal demo data
   history.length = 0; history.push(...saved); upHistory.length = 0; upHistory.push(...savedUp);
   drawGraph(history, $('gline'), $('gfill')); drawGraph(upHistory, $('uline'), $('ufill'));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  console.assert(same(loadSettings('{oops'), DEFAULTS) && same(loadSettings(null), DEFAULTS), 'loadSettings garbage');
+  const L = loadSettings('{"speed":999,"move":"zzz","bogus":1,"hidePointer":"yes","rows":"4"}');
+  console.assert(L.speed === 60 && L.move === 'crawl' && !('bogus' in L) && L.hidePointer === true && L.rows === 8, 'loadSettings clamp/fallback');
+  console.assert(OPTS.length === 17 && menu.querySelectorAll('[data-key]').length === OPTS.length, 'menu has 17 options');
+  console.assert(OPTS.every(o => { const r = menu.querySelector(`[data-key="${o.key}"]`)?.closest('.opt'); return r && r.querySelector('.i') && r.querySelector('.info').textContent === o.info; }), 'every option has info');
+  const aw = { full: [true, false], always: [true, true], never: [false, false] };
+  for (const k in aw) { S.awake = k; console.assert(wantAwake(true) === aw[k][0] && wantAwake(false) === aw[k][1], 'wantAwake ' + k); }
+  S.speed = 33; resetSettings();
+  console.assert(same(S, DEFAULTS), 'resetSettings');
+  Object.assign(S, savedS); // back to the user's settings, and their stored string untouched
+  if (savedStr === null) localStorage.removeItem('settings'); else localStorage.setItem('settings', savedStr);
+  applySettings();
+  console.assert(localStorage.getItem('settings') === savedStr, 'selfCheck left localStorage.settings unchanged');
 }
 
 function tickClock() {
@@ -335,12 +478,12 @@ function snap() { drift(); fx = px = tx; fy = py = ty; place(); }
 // Runs on every screen refresh (60/120/240/360 Hz…): the exact position moves along a straight line at SPEED,
 // and the box is redrawn only when it reaches the next whole pixel, so steps land evenly on refresh frames.
 function frame(t) {
-  const SPEED = 10; // device pixels per second
+  const SPEED = S.speed; // screen pixels per second
   const dt = lastT ? Math.min(t - lastT, 100) / 1000 : 0; lastT = t; // cap: no leap after the window was hidden
   const dx = tx - fx, dy = ty - fy, dist = Math.hypot(dx, dy);
   if (dist < 0.5) drift();
   else { const k = Math.min(1, SPEED * dt / dist); fx += dx * k; fy += dy * k; }
-  const nx = Math.round(fx), ny = Math.round(fy);
+  const glide = S.move === 'glide', nx = glide ? fx : Math.round(fx), ny = glide ? fy : Math.round(fy);
   if (nx !== px || ny !== py) { px = nx; py = ny; place(); }
   requestAnimationFrame(frame);
 }
@@ -351,23 +494,23 @@ setInterval(tickClock, 1000);
 requestAnimationFrame(frame);
 addEventListener('resize', snap); // keeps the block on-screen when the window is resized or moved to another monitor
 
-// Keep the screen awake (no dimming / sleep) only while the window is full screen (F11).
-let lock = null; // pending or active Screen Wake Lock
+// Keep the screen awake (no dimming / sleep) as the settings say (default: only while the window is full screen, F11).
 async function syncWakeLock() {
   const full = matchMedia('(display-mode: fullscreen)').matches || (innerWidth >= screen.width && innerHeight >= screen.height);
-  if (full && !lock && document.visibilityState === 'visible') {
+  const want = wantAwake(full);
+  if (want && !lock && document.visibilityState === 'visible') {
     lock = navigator.wakeLock ? navigator.wakeLock.request('screen').catch(() => null) : Promise.resolve(null);
     const l = await lock;
     if (!l) { lock = null; return; }
     l.onrelease = () => { lock = null; }; // Windows/Edge drop it when the window is hidden; we re-take it on return
-    syncWakeLock(); // left full screen while we waited? release again
-  } else if (!full && lock) {
+    syncWakeLock(); // no longer wanted while we waited? release again
+  } else if (!want && lock) {
     const l = await lock; lock = null; l?.release();
   }
 }
 addEventListener('resize', syncWakeLock); // F11 resizes the window
 document.addEventListener('visibilitychange', syncWakeLock);
-syncWakeLock();
+applySettings();
 </script>
 </body>
 </html>
