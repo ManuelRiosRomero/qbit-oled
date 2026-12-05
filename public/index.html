@@ -25,12 +25,15 @@
          transition: width 1.8s linear; }
   .meta { white-space: nowrap; font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; }
   .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: #6a5530; margin-left: 8px; }
-  #clock { display: none; }
-  #ctime { font-size: 88px; font-weight: 200; color: #5a5a5a; line-height: 1; letter-spacing: -2px; }
-  #cdate { font-size: 14px; color: #3a3a3a; margin-top: 10px; }
-  #cnote { font-size: 12px; color: #3a3a3a; margin-top: 4px; }
+  #stats { display: none; }
+  #clock { font-size: 14px; color: #4f4f4f; margin-bottom: 18px; }
+  #ratio { font-size: 52px; font-weight: 200; color: #8c8c8c; letter-spacing: -1px; line-height: 1; }
+  #ratio small { font-size: 14px; color: #5a5a5a; margin-left: 8px; letter-spacing: 0; }
+  #alltime { font-size: 13px; color: #4f4f4f; margin: 8px 0 22px; }
+  #seedhead { font-size: 13px; color: #5a5a5a; margin-bottom: 12px; }
+  .peers { font-size: 12px; color: #4f4f4f; }
   #box.idle #speed, #box.idle #sub, #box.idle #graph, #box.idle #list, #box.idle #more { display: none; }
-  #box.idle #clock { display: block; }
+  #box.idle #stats { display: block; }
   #box.err #graph { display: none; }
   #err { font-size: 14px; color: #7a4a4a; }
 </style>
@@ -42,7 +45,14 @@
   <svg id="graph" viewBox="0 0 300 40" preserveAspectRatio="none"><path id="gfill"/><path id="gline"/></svg>
   <div id="list"></div>
   <div id="more" class="meta"></div>
-  <div id="clock"><div id="ctime"></div><div id="cdate"></div><div id="cnote">All downloads done</div></div>
+  <div id="stats">
+    <div id="clock"></div>
+    <div id="ratio"></div>
+    <div id="alltime"></div>
+    <!-- Task 3: upload graph goes here -->
+    <div id="seedhead"></div>
+    <div id="seedlist"></div>
+  </div>
   <div id="err"></div>
 </div>
 <script>
@@ -61,6 +71,7 @@ function fmtSpeed(b) {
 }
 function fmtSize(b) {
   if (!(b > 0)) return '—'; // 0, negative, NaN = unknown
+  if (b >= 2 ** 40) return (b / 2 ** 40).toFixed(2) + ' TB';
   if (b >= 2 ** 30) return (b / 2 ** 30).toFixed(1) + ' GB';
   if (b >= 2 ** 20) return Math.round(b / 2 ** 20) + ' MB';
   return Math.round(b / 1024) + ' KB';
@@ -94,6 +105,7 @@ function selfCheck() {
   console.assert(fmtSize(812 * 2 ** 20) === '812 MB', 'fmtSize MB');
   console.assert(fmtSize(2.5 * 2 ** 30) === '2.5 GB', 'fmtSize GB');
   console.assert(fmtSize(-1) === '—', 'fmtSize negative');
+  console.assert(fmtSize(1.6 * 2 ** 40) === '1.60 TB', 'fmtSize TB');
   console.assert(leftOf({ size: 100, amount_left: -5 }) === 0, 'leftOf negative');
   console.assert(leftOf({ size: 100, amount_left: 500 }) === 100, 'leftOf > size');
   console.assert(fmtEta(8640000) === '—', 'fmtEta unknown');
@@ -108,15 +120,38 @@ function selfCheck() {
   }
   render(Array.from({ length: 12 }, (_, i) => ({ hash: 'x' + i, name: 'x', progress: .5, dlspeed: 1, eta: 1, state: 'downloading', size: 100, amount_left: 50, num_seeds: 0, num_leechs: 0 })));
   console.assert(list.children.length === 8 && $('more').textContent === '+4 more' && rows.size === 8, 'row cap');
+  renderStats({ alltime_ul: 0, alltime_dl: 0, global_ratio: '0' }, [], {});
+  const st = $('stats').textContent;
+  console.assert(!/NaN|Infinity/.test(st) && st.includes('Not seeding right now'), 'renderStats empty');
   render([]); // clear; the next tick renders normal demo data
   history.length = 0; history.push(...saved); drawGraph();
 }
-if (demo !== null) selfCheck();
 
 function tickClock() {
   const d = new Date();
-  $('ctime').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  $('cdate').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+  $('clock').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · ' +
+    d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}
+const SEEDING = ['uploading', 'stalledUP', 'forcedUP', 'queuedUP', 'checkingUP'];
+const num2 = x => { const n = parseFloat(x); return Number.isFinite(n) && n >= 0 ? n.toFixed(2) : '—'; }; // API ratio may be a string
+function renderStats(ss, torrents, peersByHash) { // peersByHash: used by Task 2
+  const seeding = torrents.filter(t => SEEDING.includes(t.state)).sort((a, b) => b.upspeed - a.upspeed);
+  const sending = seeding.filter(t => t.upspeed > 0);
+  const up = Number.isFinite(ss.up_info_speed) ? ss.up_info_speed : sending.reduce((s, t) => s + t.upspeed, 0);
+  const peers = sending.reduce((s, t) => s + (t.num_leechs || 0), 0);
+  const lbl = document.createElement('small'); lbl.textContent = 'share ratio';
+  $('ratio').replaceChildren(num2(ss.global_ratio), lbl);
+  $('alltime').textContent = `↑ ${fmtSize(ss.alltime_ul)} uploaded · ↓ ${fmtSize(ss.alltime_dl)} downloaded`;
+  $('seedhead').textContent = seeding.length ? `Seeding now · ↑ ${fmtSpeed(up).join(' ')} · ${peers} peers connected` : 'Not seeding right now';
+  $('seedlist').replaceChildren(...seeding.slice(0, 5).map(t => {
+    const r = document.createElement('div'); r.className = 'row';
+    const n = document.createElement('div'); n.className = 'name'; n.textContent = t.name; // untrusted
+    const m = document.createElement('div'); m.className = 'meta';
+    m.textContent = `${t.upspeed > 0 ? fmtSpeed(t.upspeed).join(' ') : 'idle'} · ${fmtSize(t.uploaded)} sent · ratio ${num2(t.ratio)}`;
+    const p = document.createElement('div'); p.className = 'peers';
+    r.append(n, m, p); return r;
+  }));
+  settle();
 }
 function setIdle(on) {
   if (box.classList.contains('idle') === on) return;
@@ -167,6 +202,9 @@ function render(torrents) {
   }
   for (const [h, r] of rows) if (!seen.has(h)) { r.remove(); rows.delete(h); }
   $('more').textContent = active.length > MAX_ROWS ? `+${active.length - MAX_ROWS} more` : '';
+  settle();
+}
+function settle() {
   if (lastH && box.offsetHeight > lastH) { box.style.transition = 'none'; drift(); box.offsetWidth; box.style.transition = ''; } // grew: re-place so it can't hang off-screen
   lastH = box.offsetHeight;
 }
@@ -189,20 +227,33 @@ const fake = [
   { hash: 'g', name: 'magnet-fetching-metadata', progress: 0, dlspeed: 0, eta: 8640000, state: 'metaDL', size: 0, num_seeds: 1, num_leechs: 0 },
   { hash: 'f', name: 'already-finished.zip', progress: 1, dlspeed: 0, eta: 8640000, state: 'stalledUP', size: 300 * 2 ** 20, num_seeds: 0, num_leechs: 0 },
 ];
+const fakeDone = [ // ?demo=idle seeding list
+  { hash: 'u1', name: 'Grand Theft Auto VI (2026) [FitGirl Repack]', state: 'uploading', upspeed: 2.7e6, uploaded: 106 * 2 ** 30, ratio: .72, num_leechs: 483 },
+  { hash: 'u2', name: 'Bloodborne', state: 'stalledUP', upspeed: 0, uploaded: 3.4 * 2 ** 30, ratio: .24, num_leechs: 0 },
+  { hash: 'u3', name: 'stopped-torrent', state: 'stoppedUP', upspeed: 0, uploaded: 2 ** 30, ratio: 1, num_leechs: 0 },
+];
+const fakeState = { alltime_ul: 1.755e12, alltime_dl: 1.16e12, global_ratio: '1.51', up_info_speed: 2.7e6 };
 for (const t of fake) t.amount_left = t.size * (1 - t.progress);
 
+if (demo !== null) selfCheck(); // after all consts exist
 async function tick() {
   if (demo !== null) {
     if (demo === '403') return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
     if (demo === 'down') return showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
     for (const t of fake) if (t.dlspeed) { t.progress = Math.min(1, t.progress + .003); t.dlspeed *= .9 + Math.random() * .2; t.amount_left = t.size * (1 - t.progress); }
-    return render(demo === 'idle' ? [] : demo === 'stalled' ? fake.map(t => ({ ...t, dlspeed: 0 })) : fake);
+    render(demo === 'idle' ? [] : demo === 'stalled' ? fake.map(t => ({ ...t, dlspeed: 0 })) : fake);
+    if (demo === 'idle') renderStats(fakeState, fakeDone, {});
+    return;
   }
   try {
     const res = await fetch('api/v2/torrents/info', { cache: 'no-store' });
     if (res.status === 403) return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
     if (!res.ok) return showError(`qBittorrent answered ${res.status}.`);
-    render(await res.json());
+    const ts = await res.json();
+    render(ts);
+    if (box.classList.contains('idle')) { // stats are optional: on failure keep the old panel, no error screen
+      try { renderStats((await (await fetch('api/v2/sync/maindata?rid=0', { cache: 'no-store' })).json()).server_state, ts, {}); } catch {}
+    }
   } catch {
     showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
   }
