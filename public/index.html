@@ -59,7 +59,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const box = $('box'), list = $('list'), rows = new Map();
-const MAX_ROWS = 8; let lastH = 0, px = 0, py = 0, tx = 0, ty = 0, busy = false; // px/py: box position, tx/ty: target (device pixels) // lastH: box height at last render/error, to spot growth
+const MAX_ROWS = 8; let lastH = 0, px = 0, py = 0, tx = 0, ty = 0, fx = 0, fy = 0, lastT = 0, busy = false; // px/py: drawn box position, fx/fy: exact position, tx/ty: target (device pixels) // lastH: box height at last render/error, to spot growth
 const demo = new URLSearchParams(location.search).get('demo'); // ?demo, ?demo=idle, ?demo=403, ?demo=down, ?demo=stalled
 
 const TAGS = { stoppedDL: 'stopped', queuedDL: 'queued', stalledDL: 'stalled', metaDL: 'checking',
@@ -329,16 +329,24 @@ function drift() { // pick a new random target where the whole box fits
   ty = Math.floor(Math.random() * Math.max(0, innerHeight - box.offsetHeight) * d);
 }
 function place() { box.style.transform = `translate(${px / devicePixelRatio}px, ${py / devicePixelRatio}px)`; }
-function snap() { drift(); px = tx; py = ty; place(); }
-function step() { // crawl 1 pixel toward the target; pick a new one on arrival
-  if (px === tx && py === ty) drift();
-  px += Math.sign(tx - px); py += Math.sign(ty - py); place();
+function snap() { drift(); fx = px = tx; fy = py = ty; place(); }
+// Runs on every screen refresh (60/120/240/360 Hz…): the exact position moves along a straight line at SPEED,
+// and the box is redrawn only when it reaches the next whole pixel, so steps land evenly on refresh frames.
+function frame(t) {
+  const SPEED = 10; // device pixels per second
+  const dt = lastT ? Math.min(t - lastT, 100) / 1000 : 0; lastT = t; // cap: no leap after the window was hidden
+  const dx = tx - fx, dy = ty - fy, dist = Math.hypot(dx, dy);
+  if (dist < 0.5) drift();
+  else { const k = Math.min(1, SPEED * dt / dist); fx += dx * k; fy += dy * k; }
+  const nx = Math.round(fx), ny = Math.round(fy);
+  if (nx !== px || ny !== py) { px = nx; py = ny; place(); }
+  requestAnimationFrame(frame);
 }
 
 tick().then(snap); // first placement
 setInterval(tick, 2000);
 setInterval(tickClock, 1000);
-setInterval(step, 100); // 10 pixels per second
+requestAnimationFrame(frame);
 addEventListener('resize', snap); // keeps the block on-screen when the window is resized or moved to another monitor
 
 // Keep the screen awake (no dimming / sleep) only while the window is full screen (F11).
