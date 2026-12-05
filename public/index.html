@@ -15,9 +15,10 @@
   #speed { font-size: 52px; font-weight: 200; color: #8c8c8c; letter-spacing: -1px; line-height: 1; }
   #speed small { font-size: 20px; color: #5a5a5a; margin-left: 6px; }
   #sub { font-size: 13px; margin: 8px 0 26px; color: #4f4f4f; }
-  #graph { display: block; width: 100%; height: 40px; margin: 0 0 22px; }
-  #gline { fill: none; stroke: #2f8f8a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-  #gfill { fill: #2f8f8a; opacity: .08; stroke: none; }
+  #graph, #ugraph { display: block; width: 100%; height: 40px; margin: 0 0 22px; }
+  #gline, #uline { fill: none; stroke: #2f8f8a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+  #gfill, #ufill { fill: #2f8f8a; opacity: .08; stroke: none; }
+  #uline { stroke: #6a5fa8; } #ufill { fill: #6a5fa8; }
   .row { margin-bottom: 18px; }
   .name { font-size: 14px; color: #7c7c7c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .track { height: 3px; background: #121212; border-radius: 2px; margin: 7px 0 5px; overflow: hidden; }
@@ -50,7 +51,7 @@
     <div id="clock"></div>
     <div id="ratio"></div>
     <div id="alltime"></div>
-    <!-- Task 3: upload graph goes here -->
+    <svg id="ugraph" viewBox="0 0 300 40" preserveAspectRatio="none"><path id="ufill"/><path id="uline"/></svg>
     <div id="seedhead"></div>
     <div id="seedlist"></div>
   </div>
@@ -84,21 +85,24 @@ function fmtEta(s) {
   return h ? `${h}h ${m}m left` : m ? `${m}m left` : `${s}s left`;
 }
 
-const history = []; // total download speed (bytes/s), one sample per 2 s render, newest last
-function pushSample(b) { history.push(b); if (history.length > 300) history.shift(); }
-function drawGraph() {
-  const max = Math.max(1, ...history), x0 = 300 - history.length; // newest sample at the right edge
-  const pts = history.map((v, i) => `${x0 + i} ${(39 - v / max * 38).toFixed(1)}`);
+const history = [], upHistory = []; // total download / upload speed (bytes/s), one sample per 2 s render, newest last
+const pushTo = (a, b) => { a.push(b); if (a.length > 300) a.shift(); };
+const pushSample = b => pushTo(history, b), pushUpSample = b => pushTo(upHistory, b);
+function drawGraph(hist, lineEl, fillEl) {
+  const max = Math.max(1, ...hist), x0 = 300 - hist.length; // newest sample at the right edge
+  const pts = hist.map((v, i) => `${x0 + i} ${(39 - v / max * 38).toFixed(1)}`);
   const d = pts.length ? 'M' + pts.join('L') : '';
-  $('gline').setAttribute('d', pts.length === 1 ? d + 'h1' : d); // 1 sample = short dash, not an invisible point
-  $('gfill').setAttribute('d', pts.length ? `${d}L299 40L${x0} 40Z` : '');
+  lineEl.setAttribute('d', pts.length === 1 ? d + 'h1' : d); // 1 sample = short dash, not an invisible point
+  fillEl.setAttribute('d', pts.length ? `${d}L299 40L${x0} 40Z` : '');
 }
-if (demo === null) { // keep the graph across F5 / closing the window (browser localStorage)
+// saved samples minus those now older than 10 min (saved at time t, one sample per 2 s)
+const trimSaved = (arr, t) => { const gap = Math.round((Date.now() - t) / 2000); return gap < 300 && Array.isArray(arr) ? arr.slice(-(300 - gap)) : []; };
+if (demo === null) { // keep the graphs across F5 / closing the window (browser localStorage)
   try {
-    const s = JSON.parse(localStorage.getItem('speedHistory')), gap = Math.round((Date.now() - s.t) / 2000);
-    if (gap < 300) history.push(...s.h.slice(-(300 - gap))); // drop samples now older than 10 min
+    const s = JSON.parse(localStorage.getItem('speedHistory'));
+    history.push(...trimSaved(s.h, s.t)); upHistory.push(...trimSaved(s.u, s.t)); // old saves have no u
   } catch {} // nothing saved yet
-  addEventListener('pagehide', () => localStorage.setItem('speedHistory', JSON.stringify({ t: Date.now(), h: history })));
+  addEventListener('pagehide', () => localStorage.setItem('speedHistory', JSON.stringify({ t: Date.now(), h: history, u: upHistory })));
 }
 
 function selfCheck() {
@@ -111,14 +115,22 @@ function selfCheck() {
   console.assert(leftOf({ size: 100, amount_left: 500 }) === 100, 'leftOf > size');
   console.assert(fmtEta(8640000) === '—', 'fmtEta unknown');
   console.assert(fmtEta(600) === '10m left', 'fmtEta 10m');
-  const saved = history.slice(); // test samples must not show in the demo graph
-  history.length = 0;
-  for (let i = 0; i < 400; i++) pushSample(i);
+  const saved = history.slice(), savedUp = upHistory.slice(); // test samples must not show in the demo graphs
+  history.length = 0; upHistory.length = 0;
+  for (let i = 0; i < 400; i++) { pushSample(i); pushUpSample(i); }
   console.assert(history.length === 300 && history[0] === 100, 'history capped at 300');
+  console.assert(upHistory.length === 300 && upHistory[0] === 100, 'upHistory capped at 300');
   for (const h of [[0], [5], [0, 0, 0]]) {
-    history.length = 0; history.push(...h); drawGraph();
+    history.length = 0; history.push(...h); drawGraph(history, $('gline'), $('gfill'));
     console.assert(!/NaN/.test($('gline').getAttribute('d') + $('gfill').getAttribute('d')), 'graph NaN ' + h);
+    upHistory.length = 0; upHistory.push(...h); drawGraph(upHistory, $('uline'), $('ufill'));
+    console.assert(!/NaN/.test($('uline').getAttribute('d') + $('ufill').getAttribute('d')), 'up graph NaN ' + h);
   }
+  const ago = Date.now() - 60000; // saved 1 min ago = 30 samples older
+  console.assert(trimSaved(Array.from({ length: 300 }, (_, i) => i), ago).length === 270, 'trimSaved 1 min');
+  console.assert(trimSaved([1, 2], Date.now() - 11 * 60000).length === 0 && trimSaved(undefined, ago).length === 0, 'trimSaved old / missing');
+  render([{ hash: 'u', progress: 1, upspeed: 5 }, { hash: 'v', progress: .5, dlspeed: 1, upspeed: 7, size: 1, amount_left: 1 }]);
+  console.assert(upHistory.at(-1) === 12, 'render pushes total upspeed: ' + upHistory.at(-1));
   render(Array.from({ length: 12 }, (_, i) => ({ hash: 'x' + i, name: 'x', progress: .5, dlspeed: 1, eta: 1, state: 'downloading', size: 100, amount_left: 50, num_seeds: 0, num_leechs: 0 })));
   console.assert(list.children.length === 8 && $('more').textContent === '+4 more' && rows.size === 8, 'row cap');
   renderStats({ alltime_ul: 0, alltime_dl: 0, global_ratio: '0' }, [], {});
@@ -138,7 +150,8 @@ function selfCheck() {
   console.assert(txt.includes('unknown country · unknown app'), 'placeholders');
   console.assert(!/\d+\.\d+\.\d+\.\d+/.test(pl.join('') + txt), 'no IPs rendered');
   render([]); // clear; the next tick renders normal demo data
-  history.length = 0; history.push(...saved); drawGraph();
+  history.length = 0; history.push(...saved); upHistory.length = 0; upHistory.push(...savedUp);
+  drawGraph(history, $('gline'), $('gfill')); drawGraph(upHistory, $('uline'), $('ufill'));
 }
 
 function tickClock() {
@@ -197,7 +210,8 @@ function render(torrents) {
     ? `${active.length} in progress · ${fmtSize(left)} to go · ${eta}`
     : '';
   setIdle(!active.length);
-  pushSample(total); drawGraph();
+  pushSample(total); drawGraph(history, $('gline'), $('gfill'));
+  pushUpSample(torrents.reduce((s, t) => s + (t.upspeed || 0), 0)); drawGraph(upHistory, $('uline'), $('ufill'));
   $('err').textContent = '';
 
   const seen = new Set();
@@ -274,7 +288,8 @@ async function tick() {
     if (demo === '403') return showError('qBittorrent said no (403). In qBittorrent → Options → Web UI, tick "Bypass authentication for clients on localhost".');
     if (demo === 'down') return showError('Can\'t reach qBittorrent. It\'s closed, or its Web UI is off.');
     for (const t of fake) if (t.dlspeed) { t.progress = Math.min(1, t.progress + .003); t.dlspeed *= .9 + Math.random() * .2; t.amount_left = t.size * (1 - t.progress); }
-    render(demo === 'idle' ? [] : demo === 'stalled' ? fake.map(t => ({ ...t, dlspeed: 0 })) : fake);
+    if (demo === 'idle') fakeDone[0].upspeed = 2.7e6 * (.5 + Math.random()); // makes the up line move
+    render(demo === 'idle' ? fakeDone : demo === 'stalled' ? fake.map(t => ({ ...t, dlspeed: 0 })) : fake); // fakeDone has no progress → idle
     if (demo === 'idle') renderStats(fakeState, fakeDone, fakePeers);
     return;
   }
