@@ -335,6 +335,24 @@ setInterval(tick, 2000);
 setInterval(tickClock, 1000);
 setInterval(drift, 40000); // = the 40 s glide, so the block never stops moving
 addEventListener('resize', drift); // keeps the block on-screen when the window is resized
+
+// Keep the screen awake (no dimming / sleep) only while the window is full screen (F11).
+let lock = null; // pending or active Screen Wake Lock
+async function syncWakeLock() {
+  const full = matchMedia('(display-mode: fullscreen)').matches || (innerWidth >= screen.width && innerHeight >= screen.height);
+  if (full && !lock && document.visibilityState === 'visible') {
+    lock = navigator.wakeLock ? navigator.wakeLock.request('screen').catch(() => null) : Promise.resolve(null);
+    const l = await lock;
+    if (!l) { lock = null; return; }
+    l.onrelease = () => { lock = null; }; // Windows/Edge drop it when the window is hidden; we re-take it on return
+    syncWakeLock(); // left full screen while we waited? release again
+  } else if (!full && lock) {
+    const l = await lock; lock = null; l?.release();
+  }
+}
+addEventListener('resize', syncWakeLock); // F11 resizes the window
+document.addEventListener('visibilitychange', syncWakeLock);
+syncWakeLock();
 </script>
 </body>
 </html>
