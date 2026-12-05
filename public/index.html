@@ -10,7 +10,9 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
   body { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #6b6b6b; }
   /* the whole block crawls around the screen, one whole pixel at a time, so no pixel stays lit in one spot */
-  #box { position: absolute; top: 0; left: 0; width: min(560px, 88vw); }
+  /* will-change puts the block on its own see-through layer; Edge then smooths its text in plain grey instead of
+     ClearType, whose red/blue edges assume an LCD's RGB pixel layout and look purple/green on OLED panels */
+  #box { position: absolute; top: 0; left: 0; width: min(560px, 88vw); will-change: transform; }
   #speed { font-size: 52px; font-weight: 200; color: #8c8c8c; letter-spacing: -1px; line-height: 1; }
   #speed small { font-size: 20px; color: #5a5a5a; margin-left: 6px; }
   #sub { font-size: 13px; margin: 8px 0 26px; color: #4f4f4f; }
