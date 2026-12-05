@@ -37,7 +37,12 @@
   .peers { font-size: 12px; color: #4f4f4f; margin-left: 14px; }
   .peers div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #box.idle #speed, #box.idle #sub, #box.idle #graph, #box.idle #list, #box.idle #more { display: none; }
-  #box.idle #stats { display: block; }
+  #box.idle.i-stats #stats, #box.idle.i-clock #bigclock { display: block; }
+  #bigclock { display: none; }
+  #ctime { font-size: 88px; font-weight: 200; color: #5a5a5a; letter-spacing: -2px; line-height: 1; }
+  #cdate { font-size: 14px; color: #3a3a3a; margin-top: 10px; }
+  #cnote { font-size: 12px; color: #3a3a3a; margin-top: 4px; }
+  #box.noup #ugraph { display: none; }
   #box.err #graph, #box.nograph #graph { display: none; }
   #err { font-size: 14px; color: #7a4a4a; }
   /* settings panel: hidden off-screen until S / mouse move; text never brighter than #6b6b6b */
@@ -77,6 +82,7 @@
     <div id="seedhead"></div>
     <div id="seedlist"></div>
   </div>
+  <div id="bigclock"><div id="ctime"></div><div id="cdate"></div><div id="cnote">All downloads done</div></div>
   <div id="err"></div>
 </div></div>
 <div id="menu"></div>
@@ -159,7 +165,12 @@ function applySettings() { // idempotent: pushes S into the panel, CSS and wake 
   }
   inner.style.opacity = S.bright / 100;
   box.classList.toggle('nograph', !S.graph);
-  if (S.size !== appliedSize) { appliedSize = S.size; settle(); snap(); } // new size: refit, then jump somewhere it fits
+  box.classList.toggle('noup', !S.upGraph);
+  for (const m of ['stats', 'clock']) box.classList.toggle('i-' + m, S.idle === m);
+  tickClock(); // fills the big clock at once when it is switched on
+  const resized = S.size !== appliedSize; appliedSize = S.size;
+  settle(); // box height may have changed; settle() only moves the box if it now sticks out
+  if (resized) snap(); // new size: jump somewhere it fits
   box.style.willChange = S.smooth === 'grey' ? 'transform' : 'auto';
   document.body.classList.toggle('nocursor', S.hidePointer && !menu.classList.contains('open'));
   syncWakeLock();
@@ -230,12 +241,13 @@ function drawGraph(hist, lineEl, fillEl) {
 }
 // saved samples minus those now older than 10 min (saved at time t, one sample per 2 s)
 const trimSaved = (arr, t) => { const gap = Math.round((Date.now() - t) / 2000); return gap < 300 && Array.isArray(arr) ? arr.slice(-(300 - gap)) : []; };
-if (demo === null) { // keep the graphs across F5 / closing the window (browser localStorage)
+if (demo === null) { // keep the graphs across F5 / closing the window (browser localStorage), if "Remember graphs" is on
   try {
+    if (!S.remember) throw 0;
     const s = JSON.parse(localStorage.getItem('speedHistory'));
     history.push(...trimSaved(s.h, s.t)); upHistory.push(...trimSaved(s.u, s.t)); // old saves have no u
   } catch {} // nothing saved yet
-  addEventListener('pagehide', () => localStorage.setItem('speedHistory', JSON.stringify({ t: Date.now(), h: history, u: upHistory })));
+  addEventListener('pagehide', () => S.remember ? localStorage.setItem('speedHistory', JSON.stringify({ t: Date.now(), h: history, u: upHistory })) : localStorage.removeItem('speedHistory'));
 }
 
 function selfCheck() {
@@ -297,6 +309,17 @@ function selfCheck() {
   const txt = $('seedlist').textContent;
   console.assert(txt.includes('unknown country · unknown app'), 'placeholders');
   console.assert(!/\d+\.\d+\.\d+\.\d+/.test(pl.join('') + txt), 'no IPs rendered');
+  render([]); // idle now: idle options
+  const nPeers = () => document.querySelectorAll('#seedlist .peers div').length;
+  S.peersPer = 2; renderStats({}, T, { h: fp }); console.assert(nPeers() === 2, 'peersPer 2: ' + nPeers()); S.peersPer = DEFAULTS.peersPer;
+  S.peers = false; renderStats({}, T, { h: fp }); console.assert(nPeers() === 0, 'peers off: ' + nPeers()); S.peers = DEFAULTS.peers;
+  const vis = id => $(id).getClientRects().length > 0; // offsetParent is undefined on SVG
+  S.idle = 'clock'; applySettings(); console.assert(vis('bigclock') && !vis('stats'), 'idle clock');
+  S.idle = 'black'; applySettings(); console.assert(!vis('bigclock') && !vis('stats'), 'idle black');
+  S.idle = 'stats'; applySettings(); console.assert(vis('stats') && !vis('bigclock'), 'idle stats');
+  S.upGraph = false; applySettings(); console.assert(!vis('ugraph'), 'upGraph off'); S.upGraph = DEFAULTS.upGraph; applySettings();
+  fx = px = 0; fy = py = Math.round(innerHeight * devicePixelRatio) - 20; place(); settle(); // box hanging past the bottom
+  console.assert(box.getBoundingClientRect().bottom <= innerHeight, 'settle pulls an overflowing box back in'); snap();
   render([]); // clear; the next tick renders normal demo data
   history.length = 0; history.push(...saved); upHistory.length = 0; upHistory.push(...savedUp);
   drawGraph(history, $('gline'), $('gfill')); drawGraph(upHistory, $('uline'), $('ufill'));
@@ -321,12 +344,15 @@ function tickClock() {
   const d = new Date();
   $('clock').textContent = fmtTime(d) + ' · ' +
     d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  $('ctime').textContent = fmtTime(d);
+  $('cdate').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
 }
 const SEEDING = ['uploading', 'stalledUP', 'forcedUP', 'queuedUP', 'checkingUP'];
 const num2 = x => { const n = parseFloat(x); return Number.isFinite(n) && n >= 0 ? n.toFixed(2) : '—'; }; // API ratio may be a string
 const fmtClient = c => (c || '').trim() ? c.trim().replace('/', ' ').replace(/(\d+\.\d+)[.\d]*/g, '$1') : 'unknown app'; // "libtorrent/1.2.2.0" -> "libtorrent 1.2"
 function peerLines(peers) { // never shows ip:port; only peers we are sending to right now
-  return Object.values(peers || {}).filter(q => q.up_speed >= 1024).sort((a, b) => b.up_speed - a.up_speed).slice(0, 5).map(q => {
+  if (!S.peers) return [];
+  return Object.values(peers || {}).filter(q => q.up_speed >= 1024).sort((a, b) => b.up_speed - a.up_speed).slice(0, S.peersPer).map(q => {
     const d = document.createElement('div');
     d.textContent = `${q.country || 'unknown country'} · ${fmtClient(q.client)} · ${fmtSpeed(q.up_speed).join(' ')} · they have ${Math.round(q.progress * 100) || 0}%`;
     return d;
@@ -414,8 +440,8 @@ function settle() {
     if (h <= innerHeight) break;
     z = Math.max(0.01, z * innerHeight / h * 0.995);
   }
-  // grew AND would stick out of the window (now or at its target): jump somewhere it fits; otherwise keep crawling
-  if (lastH && h > lastH && (box.getBoundingClientRect().bottom > innerHeight || ty / devicePixelRatio + h > innerHeight)) snap();
+  // sticks out of the window now (+1 px: rounding), or grew and would at its target: jump somewhere it fits; otherwise keep crawling
+  if (box.getBoundingClientRect().bottom > innerHeight + 1 || (lastH && h > lastH && ty / devicePixelRatio + h > innerHeight)) snap();
   lastH = h;
 }
 
@@ -477,14 +503,14 @@ async function tickBody() {
     if (!res.ok) return showError(`qBittorrent answered ${res.status}.`);
     const ts = await res.json();
     render(ts);
-    if (box.classList.contains('idle')) { // stats are optional: on failure keep the old panel, no error screen
+    if (box.classList.contains('idle') && S.idle === 'stats') { // stats are optional: on failure keep the old panel, no error screen
       try {
         const ss = (await (await fetch('api/v2/sync/maindata?rid=0', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).server_state, peersByHash = {};
-        const top = ts.filter(t => SEEDING.includes(t.state) && t.upspeed >= 1024).sort((a, b) => b.upspeed - a.upspeed).slice(0, 3);
+        const top = !S.peers ? [] : ts.filter(t => SEEDING.includes(t.state) && t.upspeed >= 1024).sort((a, b) => b.upspeed - a.upspeed).slice(0, S.peersTop);
         await Promise.all(top.map(async t => { // a failed fetch just means no peer lines for that torrent
           try { peersByHash[t.hash] = (await (await fetch(`api/v2/sync/torrentPeers?hash=${encodeURIComponent(t.hash)}&rid=0`, { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).peers; } catch {}
         }));
-        if (box.classList.contains('idle')) renderStats(ss, ts, peersByHash); // box may have left idle during the awaits
+        if (box.classList.contains('idle') && S.idle === 'stats') renderStats(ss, ts, peersByHash); // box may have left idle during the awaits
       } catch {}
     }
   } catch {
@@ -517,7 +543,7 @@ tick().then(snap); // first placement
 setInterval(tick, 2000);
 setInterval(tickClock, 1000);
 requestAnimationFrame(frame);
-addEventListener('resize', snap); // keeps the block on-screen when the window is resized or moved to another monitor
+addEventListener('resize', () => { settle(); snap(); }); // re-fit zoom to the new window, then jump // keeps the block on-screen when the window is resized or moved to another monitor
 
 // Keep the screen awake (no dimming / sleep) as the settings say (default: only while the window is full screen, F11).
 async function syncWakeLock() {
