@@ -308,7 +308,7 @@ function selfCheck() {
   console.assert(pl[0] === 'C5 · libtorrent 1.2 · 68 KB/s · they have 50%' && pl[4].startsWith('C1'), 'peers sorted desc: ' + pl[0]);
   console.assert(!/\d+\.\d+\.\d+/.test(fmtClient('Deluge 2.1.1 (libtorrent 2.0.9.0)')), 'fmtClient all versions: ' + fmtClient('Deluge 2.1.1 (libtorrent 2.0.9.0)'));
   console.assert(fmtSizeZ(0) === '0 KB' && fmtSizeZ(NaN) === '—', 'fmtSizeZ');
-  console.assert(fmtClient('FDM/6.34.3.6948') === 'FDM 6.34' && fmtClient('qBittorrent/5.1.4') === 'qBittorrent 5.1', 'fmtClient');
+  console.assert(fmtClient('FDM/6.34.3.6948') === 'FDM 6.34' && fmtClient('qBittorrent/5.1.4') === 'qBittorrent 5.1' && fmtClient('Deluge 2.2.0 libtorrent/1.2.15') === 'Deluge 2.2 libtorrent 1.2', 'fmtClient');
   renderStats({}, T, { h: { a: fp['1.2.3.4:6881'] } });
   const txt = $('seedlist').textContent;
   console.assert(txt.includes('unknown country · unknown app'), 'placeholders');
@@ -353,7 +353,7 @@ function tickClock() {
 }
 const SEEDING = ['uploading', 'stalledUP', 'forcedUP', 'queuedUP', 'checkingUP'];
 const num2 = x => { const n = parseFloat(x); return Number.isFinite(n) && n >= 0 ? n.toFixed(2) : '—'; }; // API ratio may be a string
-const fmtClient = c => (c || '').trim() ? c.trim().replace('/', ' ').replace(/(\d+\.\d+)[.\d]*/g, '$1') : 'unknown app'; // "libtorrent/1.2.2.0" -> "libtorrent 1.2"
+const fmtClient = c => (c || '').trim() ? c.trim().replace(/\//g, ' ').replace(/(\d+\.\d+)[.\d]*/g, '$1') : 'unknown app'; // "libtorrent/1.2.2.0" -> "libtorrent 1.2"
 function peerLines(peers) { // never shows ip:port; only peers we are sending to right now
   if (!S.peers) return [];
   return Object.values(peers || {}).filter(q => q.up_speed >= 1024).sort((a, b) => b.up_speed - a.up_speed).slice(0, S.peersPer).map(q => {
